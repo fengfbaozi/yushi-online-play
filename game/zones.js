@@ -119,7 +119,7 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
  const zones=index.map(z=>({...z,base:tiles.filter(o=>o.userData.lod===z.id),d:distance(z,spawn),retry:0}))
   .filter(z=>z.base.length)
  const mobile=globalThis.matchMedia?.('(pointer:coarse)').matches||globalThis.navigator?.deviceMemory<=4
- const active=mobile?84:148,preload=active+43,release=preload+85
+ const active=api.lite?65:mobile?84:148,preload=active+(api.lite?16:43),release=preload+(api.lite?40:85)
  // Only validated, segmented zones opt in. Original index and base world remain readable.
  try{
   const specs=await data('chunks/sample.json')
@@ -168,7 +168,8 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
   }finally{jobs--;z.loading=false}
  }
  const gate=zones.find(z=>z.id===74)
- if(gate&&gate.d<preload)await load(gate,true)
+ if(!api.lite&&gate&&gate.d<preload)await load(gate,true)
+ const capacity=api.lite?1:2
  // Gewu's three wings share structures along the boundaries. Switch them
  // together to prevent seams and mixed slopes through the joining corridors.
  const wings=zones.filter(z=>z.id>=58&&z.id<=60)
@@ -185,11 +186,11 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
    const d=Math.min(...wings.map(z=>z.d))
    for(const z of wings)z.d=d
   }
-  if(!over&&jobs<2){
+  if(!over&&jobs<capacity&&(!api.lite||document.getElementById("loading").hidden)){
    const now=performance.now()
    const queue=zones.filter(z=>(roam||z.sample)&&!z.mesh&&!z.objects&&!z.loading&&z.retry<=now&&z.d<preload)
    queue.sort((a,b)=>a.d-b.d)
-   for(const z of queue){if(jobs>=2)break;load(z)}
+   for(const z of queue){if(jobs>=capacity)break;load(z)}
   }
   const wingsReady=wings.every(ready)
   for(const z of zones){

@@ -2,5 +2,4 @@
 *.webp binary
 *.mp3 binary
 game/local-data/** -diff -merge
-game/local-data/v1/** export-ignore
 game/start.js -diff

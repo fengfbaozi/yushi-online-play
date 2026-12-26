@@ -148,7 +148,7 @@
 !/game/packs.js
 !/game/offline.js
 !/game/local-data/mobile/*.webp.js
-!/game/local-data/v1/*.js
+!/game/local-data/bytes/*.bin
 !/sw.js
 !/files.json
 !/build.cjs
@@ -156,3 +156,13 @@
 !/game/start.js
 !/game/start.css
 !/game/local-data/fast/*.js
+
+!/CHANGELOG.md
+!/LICENSE.md
+!/tools/*.py
+!/tools/*.cjs
+/_dev/
+*.blend
+*.blend[0-9]*
+__pycache__/
+node_modules/

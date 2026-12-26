@@ -1,14 +1,22 @@
 # 漫游玉师 Online
 
-[打开 v1 在线游戏](https://fengfbaozi.github.io/yushi-online-play/)
+[在线游玩](https://fengfbaozi.github.io/yushi-online-play/?v=1.1) · [下载 v1.1 离线游戏](https://github.com/fengfbaozi/yushi-online-play/releases/download/v1.1/yushi-offline-v1.1.zip) · [下载游戏版 Blender 工程](https://github.com/fengfbaozi/yushi-online-play/releases/download/v1.1/yushi-game-v1.1.blend) · [更新记录](CHANGELOG.md)
 
-使用支持 WebGL 2 的浏览器。首次在线游玩需要网络。打开校园地图，点击「保存离线版」，等到显示「已可离线游玩」后，可在同一浏览器用原网址断网重开。此功能需要浏览器允许服务工作线程和站点存储。清理站点数据后需重新保存。
+在玉林师范学院东校区步行、骑车、乘校车、拍照，或切换到猫咪和奶嘴模式。游戏在浏览器本地运行，角色分身用于合影，无实时多人联机。
 
-游戏只加载本站导出的校园和角色数据，无需 Blender 工程。若网络不稳定，分块会自动重试。也可下载完整项目离线解压。
+**仅限非商业使用。** 可在保留署名和许可的前提下学习、修改和非商业分享。详见 [许可条款](LICENSE.md) 与 [第三方声明](credits.txt)。
 
-在玉林师范学院东校区漫游、骑车、坐校车，或和朋友的角色分身合影。可在奶娃、猫咪和奶嘴三种模式之间切换。
+## 第一次打开
 
-下载并解压项目，保留 `game` 目录和 `index.html` 的相对位置，双击 `index.html` 即可游玩。可断网运行，无需启动服务器、Node 或 Blender。推荐开启硬件加速的 Edge 或 Chrome。
+- **手机**　建议用系统浏览器打开上面的链接，允许 WebGL 2。触屏默认启用轻量模式，进入后逐步补齐附近的建筑。需要恢复较高画质可用 [完整画质入口](https://fengfbaozi.github.io/yushi-online-play/?v=1.1&lite=0)。
+- **电脑**　用支持 WebGL 2、已开启硬件加速的浏览器打开。也可下载离线包，完整解压后双击 `index.html`。请保留同级的 `game` 目录。游玩无需安装 Blender、Node.js 或服务器。
+- **离线保存**　首次联网进入后打开校园地图，点击「保存离线版」。等到提示「已可离线游玩」，就能在同一浏览器打开原网址。无痕模式、清理站点数据或设备回收缓存后，可能需要重新保存。更新版本后请再保存一次。
+
+## 手机上进不去时
+
+1. 若聊天软件内打开后停在加载页，复制链接到 Safari、Chrome 或 Edge。首次下载期间保持网页在前台。进度条统计校园和角色，另有引擎、贴图和地图需要加载。
+2. 网络中断后重新打开，允许站点存储的浏览器可以复用已完成的分块。持续没有进展时，切换 Wi-Fi 与移动网络，或改用离线包在电脑上打开。
+3. 提示 WebGL 2 不可用或画面中断时，关闭其他占内存的页面后重试。浏览器需要 WebGL 2 支持。若曾保存旧版，请联网重新打开新版入口。
 
 ## 开始漫游
 
@@ -35,10 +43,13 @@
 4. 在「分身」里选中一个分身，输入头顶名字，白字细描边，无底图。清空名字可隐藏文字。可单独定位或移除。切回「自由镜头」检查构图，按 P 或点黄色快门保存 PNG。照片会保留名牌，不含操作面板。
 5. Esc 或 F 退出。走位时移动和切换的角色会保留。分身在普通漫游中隐藏，同一页面再次拍照时仍在，刷新或关闭网页后清空。请先保存照片。
 
-## 资源说明
+## Blender 工程与开发
 
-第三方代码和纹理见 [资源与许可](credits.txt)。其中的开源许可只适用于列明的内容。
+[下载 yushi-game-v1.1.blend](https://github.com/fengfbaozi/yushi-online-play/releases/download/v1.1/yushi-game-v1.1.blend) 后直接用 Blender 打开，已在 Blender 5.3.1 验证。文件 158,033,864 字节，单独放在 Release 中，不参与网页加载。可放在本地仓库根目录。SHA-256 为 `9a9c17d8af0121af89dac118ee33d0dd54ef21200ab92eb6375b289911e492b3`。
 
-## 维护
+场景选择器中有「游戏校园」「角色与可吞道具」「近景建筑」三个场景。切换场景后可按 Home 查看全景。校园中的「一期 · 独立楼段」和「二期 · 独立楼段」默认隐藏，编辑时可在大纲中按需开启。网页的动态围栏、程序化植被、光照、近景替换和交互由游戏代码控制，Blender 视口与浏览器呈现会有差异。公开工程只包含游戏版本。
 
-本地直接打开 index.html 即可运行。修改 game 里的脚本、样式或首屏材质后，在仓库根目录运行 `node build.cjs`，同步生成启动脚本、样式、内嵌加载器和离线清单。game/local-data/fast 保存当前核心分块。旧的 v1 分块仅为兼容已有缓存保留，不进入新离线清单。
+- 修改玩法和界面时，编辑 `game/` 下的模块、样式及 `index.html`。模块顺序在 `game/entry.json`。执行 `node build.cjs` 后运行 `node tools/check.cjs`。启动脚本、合并样式、二进制分块、内嵌加载器和离线清单由构建生成。
+- 修改基础校园和角色后，在仓库根目录运行 `blender -b --factory-startup --disable-autoexec yushi-game-v1.1.blend --python-exit-code 1 -P tools/export_game.py`，再运行 `node tools/pack.cjs`。候选文件写入 `_dev/export/game/`。核对后用候选的 `packs.js` 与 `local-data/fast/` 整组替换对应文件，再构建和测试。
+- 原始近景分区导出至 `_dev/export/chunks/`。如需烘焙，可在 `_dev/export/` 下使用带 NumPy 和 Numba 的 Python 执行 `../../tools/bake_light.py`。导出不会自动覆盖 17 个精修分区、地图和围栏。改变楼段拓扑时需同步调整 `chunks/sample.json.js` 和对应分区包，验证碰撞与掉落。
+- 静态托管以仓库根目录为站点根目录，入口为 `index.html`。离线保存依赖 HTTPS 或 localhost。修改核心资源后同步更新加载器、二进制缓存和 Service Worker 缓存版本，避免旧文件混用。

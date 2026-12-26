@@ -23,13 +23,19 @@ function bootError(title,message){
  const name=document.createElement('h2');name.textContent=title
  const detail=document.createElement('div');detail.textContent=message
  const retry=document.createElement('button');retry.textContent='重新载入';retry.onclick=()=>location.reload()
- div.append(name,detail,retry);layer.replaceChildren(div)
+ div.append(name,detail,retry)
+ if(touch&& !api.lite){
+  const light=document.createElement('button')
+  light.textContent='切换轻量模式';light.onclick=()=>location.search='?lite=1'
+  div.append(light)
+ }
+ layer.replaceChildren(div)
 }
 async function start(){
 const canvas=document.createElement('canvas')
 const gl=canvas.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'})
 if(!gl){
- bootError('无法创建 WebGL 2 画面','请检查浏览器的硬件加速设置。如果正在渲染视频，可以先关闭其他 3D 网页再试。')
+ bootError('无法创建 WebGL 2 画面','请用系统浏览器打开，确认支持 WebGL 2 和硬件加速。可先关闭其他 3D 页面。')
  return
 }
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();bootError('显卡上下文已中断','浏览器暂时释放了 3D 画面。请在显卡资源空闲后重新载入。')})
@@ -47,10 +53,10 @@ const sounds=audioClips()
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(53,1,.15,3000)
 const renderer=new T.WebGLRenderer({canvas,context:gl,antialias:false,powerPreference:'high-performance'})
 document.body.append(canvas)
-renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false
+renderer.shadowMap.enabled=!api.lite;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false
 const sun=new T.DirectionalLight(0xffefd2,2.82)
 scene.add(new T.HemisphereLight(0xdaebff,0xffe5db,1.56),sun,sun.target)
-sun.castShadow=true;sun.shadow.mapSize.setScalar(touch?1024:3072)
+sun.castShadow=!api.lite;sun.shadow.mapSize.setScalar(touch?1024:3072)
 Object.assign(sun.shadow.camera,{left:-78,right:78,top:78,bottom:-78,near:1,far:350});sun.shadow.normalBias=.043;sun.shadow.bias=-.00012
 scene.fog=new T.FogExp2(0xdceef6,.00265)
 const daylight={value:0}
@@ -83,7 +89,7 @@ function readInt(){
 }
 const count=readInt()
 for(let k=0;k<count;k++){
- if(k%200===0){
+ if(k%(api.lite?90:200)===0){
   progress(64+Math.floor(12*k/count),'正在还原校园建筑')
   await new Promise(resolve=>requestAnimationFrame(resolve))
  }
@@ -239,7 +245,7 @@ for(let [kind,list] of prefabs){
  scene.add(mesh);list.mesh=mesh
 }
 
-const updateMoving=movingShadow(scene,renderer,roadMaterial,player,prefabs,touch)
+const updateMoving=api.lite?Object.assign(()=>{},{invalidate(){}}):movingShadow(scene,renderer,roadMaterial,player,prefabs,touch)
 const updateGrass=touch?null:meadow(scene,floors)
 const updateFoliage=createFoliage({scene,trees,items,rand})
 const drawRails=api.districtRails(scene,items,railRuns)
@@ -416,7 +422,7 @@ function advanceLeap(dt){
  root.position.y=a.height*a.arc
  if(a.time>=a.duration+.13){root.position.y=0;leap=null}
 }
-function resize(){camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<1?68:53;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,touch?1.15:1.6,Math.sqrt(3200000/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);dirty=true}
+function resize(){camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<1?68:53;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,api.lite?1:touch?1.15:1.6,Math.sqrt((api.lite?950000:3200000)/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);dirty=true}
 window.onresize=resize;resize()
 // X/Z coordinates in the game. Air walls remain even after eating the fence.
 function inside(x,z){
@@ -855,7 +861,7 @@ function frame(now){
   for(const o of tiles){
    const b=o.boundingSphere||o.geometry.boundingSphere
    const d2=(b.center.x+o.position.x-camera.position.x)**2+(b.center.z+o.position.z-camera.position.z)**2
-   o.visible=!o.userData.gone&&(choice===2||d2<(970+b.radius)**2)
+   o.visible=!o.userData.gone&&(choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
   }
   if(updateZones(camera.position,false,choice))renderer.shadowMap.needsUpdate=true
   updateGrass?.(camera.position,clock,choice!==2)
@@ -926,7 +932,7 @@ function frame(now){
   for(let o of tiles){
    const b=o.boundingSphere||o.geometry.boundingSphere
    const d2=(b.center.x+o.position.x-p.x)**2+(b.center.z+o.position.z-p.z)**2
-   o.visible=!o.userData.gone&&(over||choice===2||d2<(970+b.radius)**2)
+   o.visible=!o.userData.gone&&(over||choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
   }
   if(!over&&(shadowPos.distanceTo(p)>15||effects.size&&Math.floor(clock*9)!==Math.floor((clock-dt)*9))){shadowPos.copy(p);sun.position.copy(p).add(new V(-90,105,-27));sun.target.position.copy(p);renderer.shadowMap.needsUpdate=true}
   revealPlayer(dt)

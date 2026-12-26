@@ -25,11 +25,6 @@ function request(path,attempt){
 }
 function data(path){
  if(api.startup && Object.hasOwnProperty.call(api.startup,path))return Promise.resolve(api.startup[path])
- if(api.early?.has(path)){
-  const first=api.early.get(path)
-  api.early.delete(path)
-  return first
- }
  if(pending.has(path))return pending.get(path)
  const task=(async()=>{
   for(let i=0;;i++){
@@ -51,25 +46,86 @@ function decode(text){
  for(let i=0;i<out.length;i++)out[i]=raw.charCodeAt(i)
  return out
 }
-let received=0
-async function download(path){
- const [length,size]=api.packs[path],bytes=new Uint8Array(length)
+// On a phone, read compressed bytes directly. Preserve finished blocks across
+// interrupted visits. The file: package and offline cache use script wrappers.
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.connection?.saveData
+const lite=new URLSearchParams(location.search).get('lite')!=='0'&&mobile
+const loaded=new Map()
+const net=location.protocol==='https:'||location.protocol==='http:'
+const downloadCache=net&&mobile&&window.isSecureContext&&'caches' in window
+ ?caches.open('yushi-binary-1.1').catch(()=>null):Promise.resolve(null)
+function report(name,n){
+ loaded.set(name,n)
+ let received=0
+ for(const value of loaded.values())received+=value
+ const total=api.packs['play.gz'][0]+api.packs['actors.glb'][0]
+ progress(4+Math.floor(56*received/total),'校园与角色 '+(received/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')
+}
+function binary(src,name,length){
+ return new Promise((resolve,reject)=>{
+  const req=new XMLHttpRequest()
+  let timer
+  function reset(){clearTimeout(timer);timer=setTimeout(()=>req.abort(),15000)}
+  req.open('GET',src)
+  req.responseType='arraybuffer'
+  req.onprogress=e=>{reset();report(name,Math.min(length,e.loaded))}
+  req.onerror=req.onabort=req.ontimeout=()=>reject(Error(name))
+  req.onloadend=()=>clearTimeout(timer)
+  req.onload=()=>{
+   if(req.status===200&&req.response?.byteLength===length)resolve(new Uint8Array(req.response))
+   else reject(Error(name))
+  }
+  reset();req.send()
+ })
+}
+async function part(path,i,length){
+ const name=path+'-'+i
+ if(net&&mobile&&navigator.onLine!==false){
+  const src=url('local-data/bytes/'+name+'.bin')
+  try{
+   const cache=await downloadCache
+   const hit=await cache?.match(src).catch(()=>null)
+   if(hit){
+    const bytes=new Uint8Array(await hit.arrayBuffer())
+    if(bytes.length===length)return bytes
+   }
+   const bytes=await binary(src,name,length)
+   if(cache)cache.put(src,new Response(bytes)).catch(()=>{})
+   return bytes
+  }catch{ /* A filter may block binary URLs. Retry with the regular package. */ }
+ }
+ return decode(await data('fast/'+name))
+}
+function begin(){
+ for(const [path,[length,size]] of Object.entries(api.packs)){
+  const job=download(path,length,size)
+  job.catch(()=>{})
+  downloads.set(path,job)
+ }
+}
+const downloads=new Map()
+async function download(path,length,size){
+ const bytes=new Uint8Array(length)
  let next=0
  async function worker(){
   while(next*size<length){
-   const i=next++,part=decode(await data('fast/'+path+'-'+i))
-   if(part.length!==Math.min(size,length-i*size))throw Error('资源不完整，请重新载入')
-   bytes.set(part,i*size)
-   received+=part.length
-   const total=api.packs['play.gz'][0]+api.packs['actors.glb'][0]
-   progress(4+Math.floor(56*received/total),'校园与角色 '+(received/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')
+   const i=next++,n=Math.min(size,length-i*size)
+   const block=await part(path,i,n)
+   if(block.length!==n)throw Error('资源不完整，请重新载入')
+   bytes.set(block,i*size)
+   report(path+'-'+i,n)
   }
  }
- await Promise.all(Array.from({length:Math.ceil(length/size)},worker))
+ const workers=mobile?2:Math.ceil(length/size)
+ await Promise.all(Array.from({length:workers},worker))
  return bytes
 }
 async function unpack(path){
- const bytes=api.packs[path]?await download(path):decode(await data(path))
+ const gate=path==='chunks/sample-74.bin'&&api.gate
+ if(gate)delete api.gate
+ const job=downloads.get(path)
+ downloads.delete(path)
+ const bytes=job?await job:decode(await (gate||data(path)))
  if(typeof DecompressionStream!=='undefined'){
   try{
    const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))
@@ -78,12 +134,12 @@ async function unpack(path){
  }
  return gzipFallback.gunzipSync(bytes).buffer
 }
-const mobile=matchMedia('(pointer:coarse)').matches||navigator.connection?.saveData
 async function textureURL(path,full=false){
  return 'data:image/webp;base64,'+await data(!full?path.replace('textures/','mobile/'):path)
 }
 function progress(n,step){
  if(!document.getElementById('bootProgress'))return
+ if(n<parseInt(document.getElementById('bootPercent').textContent))return
  document.getElementById('bootProgress').style.width=n+'%'
  document.getElementById('bootPercent').textContent=n+'%'
  document.getElementById('bootStage').textContent=step
@@ -107,5 +163,5 @@ function audioClips(){
  }}
 }
 
-Object.assign(api,{mobile,accept,url,data,unpack,textureURL,progress,audioClips})
+Object.assign(api,{begin,lite,mobile,accept,url,data,unpack,textureURL,progress,audioClips})
 })(globalThis.Yushi={})

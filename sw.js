@@ -1,5 +1,5 @@
-const current='yushi-online-play-fast1'
-const previous='yushi-online-play-v1'
+const current='yushi-online-play-1.1'
+const previous=['yushi-online-play-fast1','yushi-online-play-v1']
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()))
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
 self.addEventListener('fetch',event=>{
@@ -10,11 +10,14 @@ self.addEventListener('fetch',event=>{
   const path=req.url.slice(self.registration.scope.length).split('?')[0]
   if(path==='files.json')return fetch(req)
   const key=path||'index.html'
+  if(req.mode==='navigate'){
+   try{const response=await fetch(req);if(response.ok)return response}catch{}
+  }
   let hit=await cache.match(key)
   if(!hit){
    try{return await fetch(req)}catch(error){
     // Keep saved v1 playable offline until a full replacement is stored.
-    hit=await caches.match(key,{cacheName:previous})
+    for(const cacheName of previous){hit=await caches.match(key,{cacheName});if(hit)break}
     if(!hit)throw error
    }
   }

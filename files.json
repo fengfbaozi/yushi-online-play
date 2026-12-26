@@ -1,6 +1,7 @@
 [
   "index.html",
   "credits.txt",
+  "LICENSE.md",
   "game/start.js",
   "game/start.css",
   "game/gate.webp",
@@ -31,6 +32,7 @@
   "game/local-data/chunks/sample-59.bin.js",
   "game/local-data/chunks/sample-60.bin.js",
   "game/local-data/chunks/sample-61.bin.js",
+  "game/local-data/chunks/sample-74.bin.js",
   "game/local-data/chunks/zone-01.bin.js",
   "game/local-data/chunks/zone-02.bin.js",
   "game/local-data/chunks/zone-03.bin.js",
