@@ -1,0 +1,94 @@
+/* All positions are screen relative so the gate remains visible behind the HUD. */
+body #loading {
+  --inset-x: clamp(22px,5.7vw,110px);
+  --teal: #125e63;
+  --ink: #163c52;
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: max(6.5vh,env(safe-area-inset-top)) var(--inset-x) max(6.5vh,env(safe-area-inset-bottom));
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse 66% 45% at 4% 0%, #f2fffcdf 0%, #effffb81 42%, #e0f9ff00 100%),
+    linear-gradient(0deg,#edf9f9fa 0%,#eefdf9cf 10%,#f2ffff75 17%,#ffffff00 32%),
+    url("gate.webp") center 44% / cover no-repeat,
+    linear-gradient(165deg,#9ed9f3,#e3f5f3 64%,#7cc3a5);
+  font: 600 15px/1.5 "Microsoft YaHei","PingFang SC",sans-serif;
+  isolation: isolate;
+}
+body #loading[hidden] { display:none }
+.boot-brand,.boot-status,.boot-bottom,.boot-keys,.boot-keys span { display:flex; align-items:center }
+.boot-brand { gap:clamp(12px,1.2vw,24px); width:max-content; color:var(--teal) }
+.boot-mark { width:clamp(67px,6.7vw,121px); filter:drop-shadow(1px 2px 1px #ffffffe6) }
+.boot-brand h1 {
+  margin:0;
+  color:var(--ink);
+  font-size:clamp(38px,4vw,76px);
+  font-weight:900;
+  letter-spacing:.046em;
+  line-height:1.16;
+  transform:skew(-8deg);
+  text-shadow:0 2px 1px #ffffffc9;
+}
+.boot-brand h1 span {
+  display:inline-block;
+  margin-left:.31em;
+  font:italic 900 .65em/1 "Trebuchet MS",Arial,sans-serif;
+  letter-spacing:-.055em;
+  color:var(--teal);
+}
+.boot-brand h1 span::after {
+  content:"";
+  display:block;
+  margin:.04em -.03em 0 -.06em;
+  height:.14em;
+  background:#ffce53;
+  border-radius:100% 15% 100% 10%;
+  transform:rotate(-2deg);
+}
+.boot-campus {
+  margin:.54em 0 0 .2em;
+  color:#305b67;
+  letter-spacing:.24em;
+  font-size:clamp(12px,.94vw,18px);
+}
+.boot-campus span { color:var(--teal); margin-inline:.15em }
+.boot-bottom,.boot-status { justify-content:space-between; gap:18px }
+.boot-load { width:min(40vw,680px) }
+.boot-status { align-items:baseline; margin-bottom:10px; letter-spacing:.07em }
+#bootPercent { color:var(--teal); font:italic 700 23px/1 Arial,sans-serif; font-variant-numeric:tabular-nums; letter-spacing:-.02em }
+.boot-line { height:6px; background:#216d7526; box-shadow:0 1px #ffffffbc; border-radius:20px; overflow:hidden }
+#bootProgress { position:relative; width:0%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#0d7371,#10a18c); transition:width .22s ease-out }
+#bootProgress::after { content:""; height:100%; position:absolute; right:0; width:min(12px,100%); border-radius:inherit; background:#ffd351 }
+.boot-keys { gap:clamp(12px,1.7vw,36px); font-size:14px; letter-spacing:.035em }
+.boot-keys span { gap:.5em; white-space:nowrap }
+.boot-keys kbd { padding:.46em .6em; line-height:1; border-radius:7px; font:700 14px/1 Arial,sans-serif; color:var(--teal); background:#ffffffa6; border:1px solid #fff9; box-shadow:0 2px 0 #91b8b561 }
+.boot-touch { display:none }
+@media (max-width:860px) {
+  .boot-bottom { flex-direction:column; gap:24px; align-items:stretch }
+  .boot-load { width:100% }
+  .boot-keys { justify-content:space-between; font-size:12px }
+  .boot-keys kbd { font-size:12px }
+  body #loading { background-image:linear-gradient(180deg,#f0fcf9e6 0%,#e3f7ff00 34%),linear-gradient(0deg,#f6fffd 0%,#edfbf8c9 17%,#eef7ff00 40%),url("gate.webp"),linear-gradient(165deg,#9ed9f3,#e3f5f3 64%,#7cc3a5) }
+  .boot-brand h1 { font-size:clamp(27px,7.8vw,42px) }
+  .boot-mark { width:clamp(46px,13vw,78px) }
+  .boot-campus { font-size:11px; letter-spacing:.19em }
+}
+@media (pointer:coarse),(max-width:385px) {
+  .boot-keys { display:none }
+  .boot-touch { display:block; text-align:right; font-size:13px; color:var(--teal) }
+}
+@media (max-height:500px) {
+  body #loading { padding-block:16px }
+  .boot-brand h1 { font-size:27px }
+  .boot-mark { width:50px }
+  .boot-keys,.boot-touch { display:none }
+  .boot-load { width:min(100%,460px) }
+  .boot-status { font-size:13px; margin-bottom:6px }
+}
+@media (prefers-reduced-motion:reduce) { #bootProgress { transition:none } }

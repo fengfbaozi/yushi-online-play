@@ -1,0 +1,4 @@
+* -text
+*.webp binary
+*.mp3 binary
+game/local-data/** -diff -merge
