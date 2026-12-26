@@ -26,7 +26,6 @@ function bootError(title,message){
  div.append(name,detail,retry);layer.replaceChildren(div)
 }
 async function start(){
-if(typeof DecompressionStream==='undefined')throw Error('浏览器缺少 gzip 解压支持，请使用新版 Edge 或 Chrome。')
 const canvas=document.createElement('canvas')
 const gl=canvas.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'})
 if(!gl){
@@ -35,13 +34,11 @@ if(!gl){
 }
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();bootError('显卡上下文已中断','浏览器暂时释放了 3D 画面。请在显卡资源空闲后重新载入。')})
 progress(4,'正在载入新校门')
-let loaded=4
-const timed=(promise,n,label)=>promise.then(value=>{progress(loaded+=n,label);return value})
 const core=Promise.all([
  data('points.json'),data('roads.json'),
- timed(unpack('play.gz'),30,'正在准备校园道路'),
- timed(unpack('actors.glb').then(b=>new GLTFLoader().parseAsync(b,'')),20,'正在整理角色与车辆'),
- timed(loadSurfaces(textureURL),14,'正在铺设校园材质'),
+ unpack('play.gz'),
+ unpack('actors.glb').then(b=>new GLTFLoader().parseAsync(b,'')),
+ loadSurfaces(textureURL),
  data('district-rails.json').catch(e=>{console.warn('保留原校园围栏',e);return []})
 ])
 const map=new Image();map.src=url('light.webp')
@@ -53,7 +50,7 @@ document.body.append(canvas)
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false
 const sun=new T.DirectionalLight(0xffefd2,2.82)
 scene.add(new T.HemisphereLight(0xdaebff,0xffe5db,1.56),sun,sun.target)
-sun.castShadow=true;sun.shadow.mapSize.setScalar(touch?1536:3072)
+sun.castShadow=true;sun.shadow.mapSize.setScalar(touch?1024:3072)
 Object.assign(sun.shadow.camera,{left:-78,right:78,top:78,bottom:-78,near:1,far:350});sun.shadow.normalBias=.043;sun.shadow.bias=-.00012
 scene.fog=new T.FogExp2(0xdceef6,.00265)
 const daylight={value:0}
@@ -69,19 +66,34 @@ c=mix(c,cloud,clouds*.94);gl_FragColor=vec4(pow(c,vec3(2.2)),1.);}`}))
 softShadowEdge();sky.renderOrder=-100;scene.add(sky)
 const [points,roadData,buf,model,applySurface,railRuns]=await core
 await new Promise(resolve=>requestAnimationFrame(resolve))
-const arr=new Int32Array(buf,0,Math.floor(buf.byteLength/4)),items=[],tiles=[],floors=[],mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.85,side:T.DoubleSide,flatShading:true}),col=new T.Color()
+progress(64,'正在还原校园建筑')
+const arr=new Uint8Array(buf),items=[],tiles=[],floors=[],mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.85,side:T.DoubleSide,flatShading:true}),col=new T.Color()
 const roadMaterial=mat.clone()
 applySurface(mat);applySurface(roadMaterial,true)
 const palette=new Map()
-let cursor=1
-for(let k=0;k<arr[0];k++){
- const [section,y,g,s,n,l]=arr.subarray(cursor,cursor+6);cursor+=6
+let cursor=0
+// Signed delta values use zigzag varints. Read directly without expanding a 48 MB array.
+function readInt(){
+ let value=0,shift=0,b
+ do{
+  if(cursor>=arr.length||shift>28)throw Error('校园模型数据损坏')
+  b=arr[cursor++];value|=(b&127)<<shift;shift+=7
+ }while(b&128)
+ return (value>>>1)^-(value&1)
+}
+const count=readInt()
+for(let k=0;k<count;k++){
+ if(k%200===0){
+  progress(64+Math.floor(12*k/count),'正在还原校园建筑')
+  await new Promise(resolve=>requestAnimationFrame(resolve))
+ }
+ const section=readInt(),y=readInt(),g=readInt(),s=readInt(),n=readInt(),l=readInt()
  const outside=g===4?new Float32Array(n):null
  const pos=new Float32Array(n*3),rgb=new Uint8Array(n*3),indices=n<65536?new Uint16Array(l):new Uint32Array(l)
  for(let j=0;j<4;j++){
   let v=0
   for(let i=0;i<n;i++){
-   v+=arr[cursor++]
+   v+=readInt()
    if(j==3){
     if(outside){outside[i]=v*.1;continue}
     let tint=palette.get(v)
@@ -94,7 +106,7 @@ for(let k=0;k<arr[0];k++){
    else pos[i*3+[0,2,1][j]]=v/s*(j==1?-1:1)
   }
  }
- for(let i=0,v=0;i<l;i++)indices[i]=v+=arr[cursor++]
+ for(let i=0,v=0;i<l;i++)indices[i]=v+=readInt()
  let geo=new T.BufferGeometry()
  geo.setAttribute('position',new T.BufferAttribute(pos,3));geo.setAttribute('color',new T.BufferAttribute(rgb,3,true));geo.setIndex(new T.BufferAttribute(indices,1));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere()
  if(outside){scene.add(hills(geo,outside,y));continue}
@@ -109,7 +121,7 @@ for(let k=0;k<arr[0];k++){
   items.push({section,kind:g===2?'Fence':'Architecture',mesh,x,y,z,r,h:Math.max(size.y,.75),points:Math.round(5+Math.min(240,r*4.5))})
  }
 }
-const [trees,rows,boundary,lanes]=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,cursor*4)))
+const [trees,rows,boundary,lanes]=JSON.parse(new TextDecoder().decode(arr.subarray(cursor)))
 progress(76,'正在栽植树木与准备湖面')
 await new Promise(resolve=>requestAnimationFrame(resolve))
 // Floor geometry is static, indexed and already in world space. Keep the original
@@ -404,7 +416,7 @@ function advanceLeap(dt){
  root.position.y=a.height*a.arc
  if(a.time>=a.duration+.13){root.position.y=0;leap=null}
 }
-function resize(){camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<1?68:53;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,touch?1.4:1.6,Math.sqrt(3200000/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);dirty=true}
+function resize(){camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<1?68:53;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,touch?1.15:1.6,Math.sqrt(3200000/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);dirty=true}
 window.onresize=resize;resize()
 // X/Z coordinates in the game. Air walls remain even after eating the fence.
 function inside(x,z){
@@ -638,7 +650,7 @@ canvas.ondblclick=e=>{
  if(hit)jump(hit.point.x,hit.point.z)
 }
 progress(92,'正在准备光照与导航')
-try{await map.decode()}catch{throw Error('小地图读取失败，请检查预览工程/light.webp。')}
+try{await map.decode()}catch{throw Error('小地图读取失败，请检查网络后重新载入。')}
 await new Promise(resolve=>requestAnimationFrame(resolve))
 const ctx=$('radar').getContext('2d')
 function callBus(){

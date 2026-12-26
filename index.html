@@ -14,12 +14,17 @@ window.addEventListener('error',function(e){
  if(!layer||layer.hidden)return
  const box=document.createElement('section')
  box.className='boot-error'
- box.textContent='游戏脚本载入失败 · '+decodeURIComponent(file.split('/').pop())+'。请将玉师漫游.html 和 game 目录保留在同一个目录里，检查文件后刷新。'
- layer.replaceChildren(box)
+ box.textContent='游戏脚本载入失败 · '+decodeURIComponent(file.split('/').pop())+'。请检查网络后刷新，离线包需要完整解压。'
+ const retry=document.createElement('button')
+ retry.textContent='重新载入';retry.onclick=()=>location.reload()
+ box.append(retry);layer.replaceChildren(box)
 },true)
 </script>
 <script defer src="./game/local-data/three.js"></script>
-<script defer src="./game/assets.js"></script>
+<script defer src="./game/assets.js?v1"></script>
+<script defer src="./game/packs.js"></script>
+<script defer src="./game/gzip.js"></script>
+<script defer src="./game/offline.js"></script>
 <script defer src="./game/landscape.js"></script>
 <script defer src="./game/details.js"></script>
 <script defer src="./game/character-motion.js"></script>
@@ -38,7 +43,7 @@ window.addEventListener('error',function(e){
 <script defer src="./game/campus-ui.js"></script>
 <script defer src="./game/cat-hunt.js"></script>
 <script defer src="./game/photo.js"></script>
-<script defer src="./game/main.js"></script>
+<script defer src="./game/main.js?v1"></script>
 <body>
 <header><svg viewBox="0 0 60 60" fill="none"><circle cx="35" cy="14" r="9" fill="#ffdc55"/><g stroke="white" stroke-linejoin="round"><path stroke-width="4" d="M10 43V16l7-3v28m26 0V13l7 3v27M3 32l7-3m40 0 7 3M17 26q13-6 26 0M22 25v15m16 0V25"/><path stroke-width="3" stroke-linecap="round" d="M3 48q13-5 27 1 14-6 27-1M11 53q9-2 19 2 10-4 19-2"/></g></svg>
 <div><b>漫游玉师</b><i>online</i><small>玉林师范学院 · 东校区</small></div></header>
@@ -48,7 +53,7 @@ window.addEventListener('error',function(e){
 <dialog id="atlas" aria-labelledby="atlasTitle">
  <div class="atlas-top"><div class="atlas-heading"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M3 8l9-4 9 4 8-4v20l-8 4-9-4-9 4z" fill="#e4f9ec"/><path d="M12 4v20M21 8v20"/><circle cx="18" cy="13" r="5" fill="#ffcf58"/></svg><h2 id="atlasTitle">校园地图</h2></div>
  <div class="atlas-now"><span></span><output id="here"></output></div><button id="closeMap" aria-label="关闭地图">×</button></div>
- <div class="atlas-board"><canvas id="campusMap" aria-label="东校区地图，点击校内位置快速传送"></canvas>
+ <div class="atlas-board"><button id="saveGame" hidden style="position:absolute;left:8px;bottom:8px;z-index:3;background:#fff;color:#145561;border-radius:16px;padding:7px 12px;font-size:12px">保存离线版</button><canvas id="campusMap" aria-label="东校区地图，点击校内位置快速传送"></canvas>
  <div class="atlas-tools"><button id="mapPlus" aria-label="放大">+</button><button id="mapMinus" aria-label="缩小">−</button><button id="mapFocus" aria-label="定位" title="回到当前位置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></button></div>
  </div>
  <div class="atlas-bottom"><button id="callBus"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="4"/><path d="M4 7h16M4 13h16M8 16h1m6 0h1M7 19v2m10-2v2"/></svg>呼叫校车</button><span id="mapHint" role="status"></span><span class="map-extra">绿色为校车 · 浅绿为预计位置　滚轮缩放</span></div>

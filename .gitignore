@@ -23,7 +23,6 @@
 !/game/landscape.js
 !/game/laugh.mp3
 !/game/light.webp
-!/game/local-data/actors.glb.js
 !/game/local-data/chunks/index.json.js
 !/game/local-data/chunks/sample-1.bin.js
 !/game/local-data/chunks/sample-2.bin.js
@@ -118,7 +117,6 @@
 !/game/local-data/chunks/zone-73.bin.js
 !/game/local-data/chunks/zone-74.bin.js
 !/game/local-data/district-rails.json.js
-!/game/local-data/play.gz.js
 !/game/local-data/points.json.js
 !/game/local-data/roads.json.js
 !/game/local-data/textures/lawn-nr.webp.js
@@ -146,3 +144,10 @@
 !/game/water.js
 !/game/zones.js
 !/index.html
+!/game/gzip.js
+!/game/packs.js
+!/game/offline.js
+!/game/local-data/mobile/*.webp.js
+!/game/local-data/v1/*.js
+!/sw.js
+!/files.json

@@ -5,33 +5,79 @@
 const root=new URL('.',document.currentScript.src)
 const url=path=>new URL(path,root).href
 const pending=new Map()
-function data(path){
- if(pending.has(path))return pending.get(path)
- const task=new Promise((resolve,reject)=>{
+function request(path,attempt){
+ return new Promise((resolve,reject)=>{
   const s=document.createElement('script')
-  s.src=url('local-data/'+path+'.js')
+  s.src=url('local-data/'+path+'.js')+(attempt&&location.protocol!=='file:'?'?retry='+attempt:'')
   s.charset='utf-8'
-  s.onload=s.onerror=()=>{
+  const timer=setTimeout(finish,attempt?45000:25000)
+  function finish(){
+   clearTimeout(timer)
+   s.onload=s.onerror=null
    s.remove()
-   if(s.payload===undefined)reject(Error('无法读取 '+path+'，请检查预览工程/local-data 文件夹。'))
+   if(s.payload===undefined)reject(Error('资源 '+path+' 下载失败。请检查网络，切换 Wi-Fi 或移动数据后重试。'))
    else resolve(s.payload)
    delete s.payload
   }
+  s.onload=s.onerror=finish
   document.head.append(s)
- }).finally(()=>pending.delete(path))
+ })
+}
+function data(path){
+ if(pending.has(path))return pending.get(path)
+ const task=(async()=>{
+  for(let i=0;;i++){
+   try{return await request(path,i)}catch(e){
+    if(i>=2||location.protocol==='file:')throw e
+    const stage=document.getElementById('bootStage')
+    if(stage)stage.textContent='连接中断，正在重试 '+(i+1)+'/2'
+    await new Promise(done=>setTimeout(done,600*(i+1)))
+   }
+  }
+ })().finally(()=>pending.delete(path))
  pending.set(path,task)
  return task
 }
 function accept(script,value){script.payload=value}
-async function unpack(path){
- const base64=await data(path)
- const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(base64):Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
- const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))
- return new Response(stream).arrayBuffer()
+function decode(text){
+ if(Uint8Array.fromBase64)return Uint8Array.fromBase64(text)
+ const raw=atob(text),out=new Uint8Array(raw.length)
+ for(let i=0;i<out.length;i++)out[i]=raw.charCodeAt(i)
+ return out
 }
-async function textureURL(path){return 'data:image/webp;base64,'+await data(path)}
-
+let received=0
+async function download(path){
+ const [length,size]=api.packs[path],bytes=new Uint8Array(length)
+ let next=0
+ async function worker(){
+  while(next*size<length){
+   const i=next++,part=decode(await data('v1/'+path+'-'+i))
+   if(part.length!==Math.min(size,length-i*size))throw Error('资源不完整，请重新载入')
+   bytes.set(part,i*size)
+   received+=part.length
+   const total=api.packs['play.gz'][0]+api.packs['actors.glb'][0]
+   progress(4+Math.floor(56*received/total),'校园与角色 '+(received/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')
+  }
+ }
+ await Promise.all([worker(),worker()])
+ return bytes
+}
+async function unpack(path){
+ const bytes=api.packs[path]?await download(path):decode(await data(path))
+ if(typeof DecompressionStream!=='undefined'){
+  try{
+   const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))
+   return await new Response(stream).arrayBuffer()
+  }catch{}
+ }
+ return gzipFallback.gunzipSync(bytes).buffer
+}
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.connection?.saveData
+async function textureURL(path){
+ return 'data:image/webp;base64,'+await data(mobile?path.replace('textures/','mobile/'):path)
+}
 function progress(n,step){
+ if(!document.getElementById('bootProgress'))return
  document.getElementById('bootProgress').style.width=n+'%'
  document.getElementById('bootPercent').textContent=n+'%'
  document.getElementById('bootStage').textContent=step
