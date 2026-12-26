@@ -1,7 +1,7 @@
 ;(()=>{
  if(!window.isSecureContext||location.protocol==='file:'||!navigator.serviceWorker||!window.caches)return
  const button=document.getElementById('saveGame')
- const cacheName='yushi-online-play-v1'
+ const cacheName='yushi-online-play-fast1'
  const register=async()=>{
   await navigator.serviceWorker.register(new URL('../sw.js',Yushi.url('offline.js')))
   await navigator.serviceWorker.ready
@@ -12,7 +12,7 @@
   try{
    await register()
    const cache=await caches.open(cacheName)
-   const res=await fetch('./files.json',{cache:'no-cache'})
+   const res=await fetch('./files.json?fast1',{cache:'no-cache'})
    if(!res.ok)throw Error('manifest')
    const files=await res.json()
    let done=0,next=0,failed=false
@@ -33,6 +33,7 @@
    }
    await Promise.all([worker(),worker(),worker()])
    await cache.put('./files.json',new Response(JSON.stringify(files)))
+   await caches.delete('yushi-online-play-v1').catch(()=>{})
    button.textContent='已可离线游玩'
   }catch(e){
    button.disabled=false

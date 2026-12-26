@@ -151,3 +151,8 @@
 !/game/local-data/v1/*.js
 !/sw.js
 !/files.json
+!/build.cjs
+!/game/entry.json
+!/game/start.js
+!/game/start.css
+!/game/local-data/fast/*.js

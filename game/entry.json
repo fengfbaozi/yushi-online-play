@@ -1,0 +1,32 @@
+{
+  "sources": [
+    "local-data/three.js",
+    "gzip.js",
+    "offline.js",
+    "landscape.js",
+    "details.js",
+    "character-motion.js",
+    "facade.js",
+    "foliage.js",
+    "meadow.js",
+    "water.js",
+    "physics.js",
+    "near-shadows.js",
+    "pbr.js",
+    "sample.js",
+    "district-rails.js",
+    "zones.js",
+    "atlas.js",
+    "stops.js",
+    "campus-ui.js",
+    "cat-hunt.js",
+    "photo.js",
+    "main.js"
+  ],
+  "styles": [
+    "game.css",
+    "atlas.css",
+    "boot.css",
+    "photo.css"
+  ]
+}

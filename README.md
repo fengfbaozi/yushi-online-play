@@ -1,6 +1,6 @@
 # 漫游玉师 Online
 
-[打开 v1 在线游戏](https://fengfbaozi.github.io/yushi-online-play/?v=1)
+[打开 v1 在线游戏](https://fengfbaozi.github.io/yushi-online-play/)
 
 使用支持 WebGL 2 的浏览器。首次在线游玩需要网络。打开校园地图，点击「保存离线版」，等到显示「已可离线游玩」后，可在同一浏览器用原网址断网重开。此功能需要浏览器允许服务工作线程和站点存储。清理站点数据后需重新保存。
 
@@ -38,3 +38,7 @@
 ## 资源说明
 
 第三方代码和纹理见 [资源与许可](credits.txt)。其中的开源许可只适用于列明的内容。
+
+## 维护
+
+本地直接打开 index.html 即可运行。修改 game 里的脚本、样式或首屏材质后，在仓库根目录运行 `node build.cjs`，同步生成启动脚本、样式、内嵌加载器和离线清单。game/local-data/fast 保存当前核心分块。旧的 v1 分块仅为兼容已有缓存保留，不进入新离线清单。

@@ -939,6 +939,7 @@ function frame(now){
  requestAnimationFrame(frame)
 }
 frame(0);progress(100,'欢迎来到玉师');await new Promise(resolve=>requestAnimationFrame(resolve));$('loading').hidden=true
+setTimeout(()=>applySurface.upgrade(),350)
 }
 start().catch(e=>{
  console.error(e)

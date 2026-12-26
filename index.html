@@ -2,10 +2,7 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>漫游玉师 online · 玉林师范学院东校区</title>
 
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./game/game.css">
-<link rel="stylesheet" href="./game/atlas.css">
-<link rel="stylesheet" href="./game/boot.css">
-<link rel="stylesheet" href="./game/photo.css">
+<link rel="stylesheet" href="./game/start.css">
 <script>
 window.addEventListener('error',function(e){
  const file=e.target instanceof HTMLScriptElement?e.target.src:e.filename
@@ -20,30 +17,138 @@ window.addEventListener('error',function(e){
  box.append(retry);layer.replaceChildren(box)
 },true)
 </script>
-<script defer src="./game/local-data/three.js"></script>
-<script defer src="./game/assets.js?v1"></script>
-<script defer src="./game/packs.js"></script>
-<script defer src="./game/gzip.js"></script>
-<script defer src="./game/offline.js"></script>
-<script defer src="./game/landscape.js"></script>
-<script defer src="./game/details.js"></script>
-<script defer src="./game/character-motion.js"></script>
-<script defer src="./game/facade.js"></script>
-<script defer src="./game/foliage.js"></script>
-<script defer src="./game/meadow.js"></script>
-<script defer src="./game/water.js"></script>
-<script defer src="./game/physics.js"></script>
-<script defer src="./game/near-shadows.js"></script>
-<script defer src="./game/pbr.js"></script>
-<script defer src="./game/sample.js"></script>
-<script defer src="./game/district-rails.js"></script>
-<script defer src="./game/zones.js"></script>
-<script defer src="./game/atlas.js"></script>
-<script defer src="./game/stops.js"></script>
-<script defer src="./game/campus-ui.js"></script>
-<script defer src="./game/cat-hunt.js"></script>
-<script defer src="./game/photo.js"></script>
-<script defer src="./game/main.js?v1"></script>
+<script defer src="./game/start.js"></script>
+<!-- early-start -->
+<script>
+// HTML, CSS, the map images and sounds load directly. Chromium blocks fetch
+// and WebGL texture uploads from sibling files under file: URLs.
+;(function(api){
+'use strict'
+const root=new URL('./game/',document.baseURI)
+const url=path=>new URL(path,root).href
+const pending=new Map()
+function request(path,attempt){
+ return new Promise((resolve,reject)=>{
+  const s=document.createElement('script')
+  s.src=url('local-data/'+path+'.js')+(attempt&&location.protocol!=='file:'?'?retry='+attempt:'')
+  s.charset='utf-8'
+  const timer=setTimeout(finish,attempt||path.startsWith("fast/")?60000:25000)
+  function finish(){
+   clearTimeout(timer)
+   s.onload=s.onerror=null
+   s.remove()
+   if(s.payload===undefined)reject(Error('资源 '+path+' 下载失败。请检查网络，切换 Wi-Fi 或移动数据后重试。'))
+   else resolve(s.payload)
+   delete s.payload
+  }
+  s.onload=s.onerror=finish
+  document.head.append(s)
+ })
+}
+function data(path){
+ if(api.startup && Object.hasOwnProperty.call(api.startup,path))return Promise.resolve(api.startup[path])
+ if(api.early?.has(path)){
+  const first=api.early.get(path)
+  api.early.delete(path)
+  return first
+ }
+ if(pending.has(path))return pending.get(path)
+ const task=(async()=>{
+  for(let i=0;;i++){
+   try{return await request(path,i)}catch(e){
+    if(i>=2||location.protocol==='file:')throw e
+    const stage=document.getElementById('bootStage')
+    if(stage)stage.textContent='连接中断，正在重试 '+(i+1)+'/2'
+    await new Promise(done=>setTimeout(done,600*(i+1)))
+   }
+  }
+ })().finally(()=>pending.delete(path))
+ pending.set(path,task)
+ return task
+}
+function accept(script,value){script.payload=value}
+function decode(text){
+ if(Uint8Array.fromBase64)return Uint8Array.fromBase64(text)
+ const raw=atob(text),out=new Uint8Array(raw.length)
+ for(let i=0;i<out.length;i++)out[i]=raw.charCodeAt(i)
+ return out
+}
+let received=0
+async function download(path){
+ const [length,size]=api.packs[path],bytes=new Uint8Array(length)
+ let next=0
+ async function worker(){
+  while(next*size<length){
+   const i=next++,part=decode(await data('fast/'+path+'-'+i))
+   if(part.length!==Math.min(size,length-i*size))throw Error('资源不完整，请重新载入')
+   bytes.set(part,i*size)
+   received+=part.length
+   const total=api.packs['play.gz'][0]+api.packs['actors.glb'][0]
+   progress(4+Math.floor(56*received/total),'校园与角色 '+(received/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')
+  }
+ }
+ await Promise.all(Array.from({length:Math.ceil(length/size)},worker))
+ return bytes
+}
+async function unpack(path){
+ const bytes=api.packs[path]?await download(path):decode(await data(path))
+ if(typeof DecompressionStream!=='undefined'){
+  try{
+   const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))
+   return await new Response(stream).arrayBuffer()
+  }catch{}
+ }
+ return gzipFallback.gunzipSync(bytes).buffer
+}
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.connection?.saveData
+async function textureURL(path,full=false){
+ return 'data:image/webp;base64,'+await data(!full?path.replace('textures/','mobile/'):path)
+}
+function progress(n,step){
+ if(!document.getElementById('bootProgress'))return
+ document.getElementById('bootProgress').style.width=n+'%'
+ document.getElementById('bootPercent').textContent=n+'%'
+ document.getElementById('bootStage').textContent=step
+}
+function audioClips(){
+ const meow=new Audio(),laugh=new Audio()
+ for(const [audio,key,volume] of [[meow,'meow',.31],[laugh,'laugh',.22]]){
+  audio.preload='none';audio.src=url(key+'.mp3');audio.volume=volume
+ }
+ let blocked=0
+ function stop(){meow.pause();laugh.pause();blocked=0}
+ function play(a){
+  a.currentTime=0
+  a.play().catch(()=>{})
+ }
+ return {stop,meow:()=>play(meow),voice:()=>play(laugh),laugh:()=>{
+  if(performance.now()<blocked||!laugh.paused)return
+  blocked=performance.now()+4500
+  play(laugh)
+  // The edited 3 s file ends naturally, including on a slow first download.
+ }}
+}
+
+Object.assign(api,{mobile,accept,url,data,unpack,textureURL,progress,audioClips})
+})(globalThis.Yushi={})
+
+;
+Yushi.packs={"play.gz":[5224460,1572864],"actors.glb":[2232191,1572864]};
+
+;
+
+Yushi.early=new Map()
+for(const [key,[length,size]] of Object.entries(Yushi.packs)){
+ for(let i=0;i*size<length;i++){
+  const name='fast/'+key+'-'+i
+  const task=Yushi.data(name)
+  task.catch(()=>{}) // The game awaits the same promise, including any retry error.
+  Yushi.early.set(name,task)
+ }
+}
+</script>
+<!-- early-end -->
+<link rel="preload" as="image" href="./game/light.webp">
 <body>
 <header><svg viewBox="0 0 60 60" fill="none"><circle cx="35" cy="14" r="9" fill="#ffdc55"/><g stroke="white" stroke-linejoin="round"><path stroke-width="4" d="M10 43V16l7-3v28m26 0V13l7 3v27M3 32l7-3m40 0 7 3M17 26q13-6 26 0M22 25v15m16 0V25"/><path stroke-width="3" stroke-linecap="round" d="M3 48q13-5 27 1 14-6 27-1M11 53q9-2 19 2 10-4 19-2"/></g></svg>
 <div><b>漫游玉师</b><i>online</i><small>玉林师范学院 · 东校区</small></div></header>

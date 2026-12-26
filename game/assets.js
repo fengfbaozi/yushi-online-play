@@ -2,7 +2,7 @@
 // and WebGL texture uploads from sibling files under file: URLs.
 ;(function(api){
 'use strict'
-const root=new URL('.',document.currentScript.src)
+const root=new URL('./game/',document.baseURI)
 const url=path=>new URL(path,root).href
 const pending=new Map()
 function request(path,attempt){
@@ -10,7 +10,7 @@ function request(path,attempt){
   const s=document.createElement('script')
   s.src=url('local-data/'+path+'.js')+(attempt&&location.protocol!=='file:'?'?retry='+attempt:'')
   s.charset='utf-8'
-  const timer=setTimeout(finish,attempt?45000:25000)
+  const timer=setTimeout(finish,attempt||path.startsWith("fast/")?60000:25000)
   function finish(){
    clearTimeout(timer)
    s.onload=s.onerror=null
@@ -24,6 +24,12 @@ function request(path,attempt){
  })
 }
 function data(path){
+ if(api.startup && Object.hasOwnProperty.call(api.startup,path))return Promise.resolve(api.startup[path])
+ if(api.early?.has(path)){
+  const first=api.early.get(path)
+  api.early.delete(path)
+  return first
+ }
  if(pending.has(path))return pending.get(path)
  const task=(async()=>{
   for(let i=0;;i++){
@@ -51,7 +57,7 @@ async function download(path){
  let next=0
  async function worker(){
   while(next*size<length){
-   const i=next++,part=decode(await data('v1/'+path+'-'+i))
+   const i=next++,part=decode(await data('fast/'+path+'-'+i))
    if(part.length!==Math.min(size,length-i*size))throw Error('资源不完整，请重新载入')
    bytes.set(part,i*size)
    received+=part.length
@@ -59,7 +65,7 @@ async function download(path){
    progress(4+Math.floor(56*received/total),'校园与角色 '+(received/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')
   }
  }
- await Promise.all([worker(),worker()])
+ await Promise.all(Array.from({length:Math.ceil(length/size)},worker))
  return bytes
 }
 async function unpack(path){
@@ -73,8 +79,8 @@ async function unpack(path){
  return gzipFallback.gunzipSync(bytes).buffer
 }
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.connection?.saveData
-async function textureURL(path){
- return 'data:image/webp;base64,'+await data(mobile?path.replace('textures/','mobile/'):path)
+async function textureURL(path,full=false){
+ return 'data:image/webp;base64,'+await data(!full?path.replace('textures/','mobile/'):path)
 }
 function progress(n,step){
  if(!document.getElementById('bootProgress'))return
@@ -101,5 +107,5 @@ function audioClips(){
  }}
 }
 
-Object.assign(api,{accept,url,data,unpack,textureURL,progress,audioClips})
+Object.assign(api,{mobile,accept,url,data,unpack,textureURL,progress,audioClips})
 })(globalThis.Yushi={})

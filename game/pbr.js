@@ -69,15 +69,24 @@ function fragment(ground){
 }
 
 async function loadSurfaces(textureURL){
- const loader=new TextureLoader(),uniforms={}
+ const loader=new TextureLoader(),uniforms={},upgrades=[]
  const anisotropy=matchMedia('(pointer: coarse)').matches?2:4
  await Promise.all(Object.keys(maps).flatMap(id=>[false,true].map(async packed=>{
   const path='textures/'+id+(packed?'-nr':'')+'.webp'
-  const texture=await loader.loadAsync(await textureURL(path))
-  if(!packed)texture.colorSpace=SRGBColorSpace
-  texture.wrapS=texture.wrapT=RepeatWrapping
-  texture.anisotropy=anisotropy
-  uniforms['campus_'+id+(packed?'_nr':'')]={value:texture}
+  const load=async full=>{
+   const texture=await loader.loadAsync(await textureURL(path,full))
+   if(!packed)texture.colorSpace=SRGBColorSpace
+   texture.wrapS=texture.wrapT=RepeatWrapping
+   texture.anisotropy=anisotropy
+   return texture
+  }
+  const slot=uniforms['campus_'+id+(packed?'_nr':'')]={value:await load(false)}
+  if(!api.mobile)upgrades.push(async()=>{
+   const texture=await load(true)
+   const previous=slot.value
+   slot.value=texture
+   previous.dispose()
+  })
  })))
  const apply=(mat,ground=false)=>{
   surfaceDetail(mat)
@@ -108,6 +117,17 @@ async function loadSurfaces(textureURL){
     .replace('-.155*line','-.064*line')
     .replace('#include <lights_physical_fragment>',fragment(ground)+'\n#include <lights_physical_fragment>')
   }
+ }
+ apply.upgrade=async()=>{
+  // Keep the initial textures on network failure. Limit simultaneous GPU uploads.
+  async function worker(){
+   while(upgrades.length){
+    const task=upgrades.shift()
+    try{await task()}catch(e){console.warn('保留轻量材质',e)}
+    await new Promise(done=>requestAnimationFrame(done))
+   }
+  }
+  await Promise.all([worker(),worker()])
  }
  apply.maps=uniforms
  return apply
