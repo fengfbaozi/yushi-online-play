@@ -12,6 +12,8 @@
   "game/laugh.mp3",
   "game/meow.mp3",
   "game/local-data/three-license.txt",
+  "game/local-data/combat-tank.glb.js",
+  "game/local-data/combat-plane.glb.js",
   "game/local-data/fast/actors.glb-0.js",
   "game/local-data/fast/actors.glb-1.js",
   "game/local-data/fast/play.gz-0.js",

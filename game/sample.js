@@ -23,9 +23,9 @@ function sampleMaterial(uniforms){
  mat.onBeforeCompile=s=>{
   for(const name of ['stone','stone_nr','wall','wall_nr'])s.uniforms['campus_'+name]=uniforms['campus_'+name]
   const header='varying vec2 vMetres; varying vec2 vFinish; varying vec3 vSite;\n'
-  s.vertexShader=header+'attribute vec2 finish;\n'+s.vertexShader.replace('#include <begin_vertex>',`
+  s.vertexShader=header+'attribute vec2 finish; attribute float siteYOff;\n'+s.vertexShader.replace('#include <begin_vertex>',`
    #include <begin_vertex>
-   vMetres=uv;vFinish=finish;vSite=position;
+   vMetres=uv;vFinish=finish;vSite=position+vec3(0.,siteYOff,0.);
   `)
   s.fragmentShader=header+`
    uniform sampler2D campus_stone,campus_stone_nr,campus_wall,campus_wall_nr;
@@ -134,6 +134,7 @@ async function decodeSample(buffer,z,mat,pause){
   g.setAttribute('uv',new T.BufferAttribute(uv,2))
   g.setAttribute('color',new T.BufferAttribute(rgb,3,true))
   g.setAttribute('finish',new T.BufferAttribute(finish,2))
+  g.setAttribute('siteYOff',new T.BufferAttribute(new Float32Array(n),1))
   g.setIndex(new T.BufferAttribute(idx,1))
   g.translate(-pivot.x,-pivot.y,-pivot.z)
   g.computeBoundingBox();g.computeBoundingSphere();g.computeVertexNormals()

@@ -177,8 +177,9 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
   const extents=wings[0].box.map((_,i)=>(i<3?Math.min:Math.max)(...wings.map(z=>z.box[i])))
   for(const z of wings)z.extents=extents
  }
- const ready=z=>z.sample?!!z.objects&&z.base.every(m=>!m.material.transparent):!!z.mesh&&z.base.every(m=>!m.userData.gone&&!m.material.transparent&&!m.renderOrder)
- return function updateZones(p,over,choice){
+ const ready=z=>z.sample?!!z.objects&&z.base.every(m=>!m.material.transparent):!!z.mesh&&z.base.every(m=>!m.userData.gone&&!m.userData.combatAnim&&!m.userData.combatChunks&&!m.material.transparent&&!m.renderOrder)
+ api.combatZones=zones
+ const updateZones=function updateZones(p,over,choice){
   const roam=!over&&choice!==2
   let changed=false
   for(const z of zones)z.d=distance(z,p)
@@ -198,7 +199,7 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
     const show=!over&&z.d<active+(z.shown?25:0)&&(wings.includes(z)?wingsReady:ready(z))
     if(show!==z.shown){z.shown=show;changed=true}
     for(const {base,mesh} of z.objects){
-     const visible=show&&base.visible&&!base.userData.gone
+     const visible=show&&base.visible&&!base.userData.gone&&!base.userData.combatChunks
      if(visible!==mesh.visible){changed=true;mesh.visible=visible}
      if(!visible)continue
      // Read simulation state on every frame, including the first after async load.
@@ -224,6 +225,8 @@ async function createZones({scene,tiles,mat,unpack,data,spawn,sampleMat}){
   }
   return changed
  }
+ updateZones.zones=zones
+ return updateZones
 }
 
 Object.assign(api,{createZones})

@@ -253,6 +253,136 @@ const sim=physics({items,dynamic,tiles,inside,height,follow,isLake:updateWater.i
 let ride=null,meowAt=-100,dragAt=-100,rideMessage=0
 let called=null
 const notify=api.notices()
+function setCombatUi(active){
+ document.body.classList.toggle('combat-active',active)
+ modeButtons.forEach((a,j)=>{
+  a.disabled=active;a.setAttribute('aria-pressed',String(!active&&choice===j))
+ })
+ for(const id of ['home','view','photo','openMap']){const el=$(id);if(el){el.disabled=active;if(id!=='openMap')el.hidden=active}}
+ if($('combatTip'))$('combatTip').hidden=!active
+ if(!active){
+  $('moveHelp').hidden=false;$('driveHelp').hidden=true;$('leapHelp').hidden=false
+  $('navExtraHelp').hidden=false;$('touchHelp').hidden=false
+ }
+ $('combatFireTouch').hidden=!(active&&touch)
+}
+const combatCamSm={x:0,y:0,z:0,init:false}
+function placeCombatCamera(instant=false,dt=1/60){
+ if(!combat||!combat.active)return
+ const isP=combat.type==='plane'
+ yaw=combat.heading
+ const planePitch=isP?(combat.pitch||0):0
+ // Level flight looks ~10 deg down (facades ahead in range); E-dive pitches camera down up to ~35 deg.
+ const pit=isP?Math.max(-.08,Math.min(.62,.2-planePitch*1.05)):.13
+ pitch=pit
+ const dBack=isP?22:12,hBack=isP?6.5:4.2
+ const aim=combat.aimPoint()
+ const fx=Math.sin(yaw)*Math.cos(pit),fy=-Math.sin(pit),fz=-Math.cos(yaw)*Math.cos(pit)
+ const tx=aim.x-fx*dBack,tz=aim.z-fz*dBack
+ const ty=Math.max(aim.y+hBack,height(tx,tz)+1.2)
+ if(isP||instant||!combatCamSm.init||Math.hypot(tx-combatCamSm.x,tz-combatCamSm.z)>8){
+  combatCamSm.x=tx;combatCamSm.y=ty;combatCamSm.z=tz;combatCamSm.init=true
+ }else{
+  const a=1-Math.exp(-dt*18)
+  combatCamSm.x+=(tx-combatCamSm.x)*a
+  combatCamSm.y+=(ty-combatCamSm.y)*a
+  combatCamSm.z+=(tz-combatCamSm.z)*a
+ }
+ camera.position.set(combatCamSm.x,combatCamSm.y,combatCamSm.z)
+ camera.lookAt(camera.position.x+fx*100,camera.position.y+fy*100,camera.position.z+fz*100)
+ camera.updateMatrixWorld()
+}
+const combat=api.combatSystem({scene,player,height,inside,isLake:updateWater.isLake,waterLevelAt:updateWater.waterLevelAt,camera,items,notify,sim,animateItem,onDirty:()=>{dirty=true},
+ zones:api.combatZones||null,
+  syncCameraPose(force=true){
+  if(!combat.active)return
+  if(force){pitch=combat.type==='plane'?.2:.13;dist=combat.type==='plane'?23:13;view.zoom=1}
+  placeCombatCamera(true)
+ },
+ beforeEnter(type,quiet=false){
+  if(choice===2){notify('奶嘴模式下不能进入战斗，请先切换到奶娃或猫咪');return false}
+  if(!$('loading').hidden)return false
+  if($('atlas').open){notify('请先关闭校园地图');return false}
+  if(studio&&studio.active){notify('请先退出拍照模式');return false}
+  if(!$('studio').hidden){notify('请先退出拍照模式');return false}
+  if(quiet)return true
+  if(over)toggle()
+  if(ride&&!leave(true)){notify('请先下车');return false}
+  resetKeys();resetMotion();return true
+ },
+ land:p=>{
+  if(sim.settle(p))return true
+  const g=local(0,-39)
+  p.set(g[0],height(g[0],g[1])+.025,g[1])
+  sim.settle(p);return true
+ },
+ onModeChange:active=>setCombatUi(active),
+ onEnter(){syncCombatCamera(true)},
+ onVehicleChange(type){syncCombatCamera(true,type)},
+ onExit(heading){
+  resetKeys();resetMotion()
+  yaw=heading;pitch=choice===1?.17:.16;dist=choice===1?4.45:(camera.aspect<1?9.4:8.35);view.zoom=1
+  player.rotation.y=Math.PI-heading
+  actor.visible=choice===0&&!ride;cat.visible=choice===1;mouth.visible=choice===2
+  player.rotation.set(0,Math.PI-heading,0)
+  $('hud').hidden=choice!==2;$('gain').hidden=choice!==2
+  shadowPos.x=1e4;updateMoving.invalidate();dirty=true
+ }
+})
+api.combat=combat
+function syncCombatCamera(force,type){
+ type=type||combat.type
+ if(force){yaw=combat.heading;view.zoom=1;dist=type==='plane'?23:13}
+ pitch=type==='plane'?.075:.13
+ combatCamSm.init=false;dirty=true;shadowPos.x=1e4
+}
+api.combatDebug=()=>Object.defineProperties({
+ choice,over,ride:!!ride,rideKind:ride?ride.kind:null,leap:!!leap,
+ studioActive:studio.active,atlasOpen:$('atlas').open,viewPressed:$('view').getAttribute('aria-pressed'),
+ yaw,pitch,dist,zoom:view.zoom,
+ cameraPos:camera.position.toArray(),camDir:camera.getWorldDirection(new V()).toArray(),
+ playerRotY:player.rotation.y,playerPos:player.position.toArray(),playerGround:height(player.position.x,player.position.z),
+ actorVisible:actor.visible,catVisible:cat.visible,mouthVisible:mouth.visible,
+ disabled:{home:$('home').disabled,view:$('view').disabled,photo:$('photo').disabled,openMap:$('openMap').disabled,modes:modeButtons.map(a=>a.disabled)},
+ keysDown:Object.keys(keys).filter(k=>keys[k]),destroyedCombat:combat.destroyed
+},{scene:{value:scene,enumerable:false},camera:{value:camera,enumerable:false},renderer:{value:renderer,enumerable:false}})
+api.debugKeys=()=>keys
+api.itemSummary=()=>{
+ const map={}
+ for(const a of items){
+  const k=a.kind||'(none)'
+  if(!map[k])map[k]={kind:k,total:0,section:0,mesh:0,parts:0,prop:0,walker:0,path:0,dormant:0,virtual:0,other:0,sampleR:[],sampleH:[]}
+  const m=map[k];m.total++
+  if(a.section)m.section++
+  else if(a.mesh)m.mesh++
+  else if(a.parts)m.parts++
+  else if(a.prop)m.prop++
+  else if(a.walker)m.walker++
+  else if(a.path)m.path++
+  else m.other++
+  if(a.dormant)m.dormant++
+  if(a.virtual)m.virtual++
+  if(m.sampleR.length<5){m.sampleR.push(+(a.r||0).toFixed(1));m.sampleH.push(+(a.h||0).toFixed(1))}
+ }
+ return Object.values(map).sort((a,b)=>b.total-a.total)
+}
+api.placeOnGround=(x,z)=>{const ok=place(x,z);sim.settle(player.position);dirty=true;return ok}
+api.obstacleAt=(x,z,heading=0)=>{
+ const gy=height(x,z),w=1.12,l=2.25,a=Math.PI-heading
+ const box={kind:'player',x,y:gy+.05,z,w,l,h:2.2,ext:Math.hypot(w,l),s:Math.sin(a),c:Math.cos(a),bus:true}
+ const hit=sim.obstacle(box,null,false,0)
+ return hit?{kind:hit.kind||'wall',section:!!hit.section,gone:!!hit.gone,x:hit.x,z:hit.z}:null
+}
+api.nearbyItems=(x,z,r=60,limit=200)=>{
+ const out=[]
+ for(const a of items){
+  if(a.section||a.mesh||a.dormant||a.virtual||a.walker||a.path)continue
+  if(Math.hypot(a.x-x,a.z-z)>r)continue
+  out.push({kind:a.kind,x:a.x,y:a.y,z:a.z,r:a.r||0,h:a.h||1,gone:!!a.gone,fall:!!a.fall})
+ }
+ out.sort((p,q)=>Math.hypot(p.x-x,p.z-z)-Math.hypot(q.x-x,q.z-z))
+ return out.slice(0,limit)
+}
 const hunt=api.catHunt({scene,cat,sim,height,player,notify})
 const contacts=new T.InstancedMesh(new T.PlaneGeometry(2,2).rotateX(-Math.PI/2),new T.ShaderMaterial({
  transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
@@ -265,7 +395,7 @@ function contact(x,y,z,angle,w,d,slope=0){
  tmp.position.set(x,y+.046,z);tmp.rotation.set(-slope,angle,0,'YXZ');tmp.scale.set(w,1,d);tmp.updateMatrix()
  contacts.setMatrixAt(contacts.count++,tmp.matrix)
 }
-let choice=0,score=0,level=0,gulp=0,radius=1.37,clock=0,pulse=0,feedback=0
+let choice=0,score=0,level=0,gulp=0,radius=1.37,clock=0,pulse=0,feedback=0,wasCombat=false
 const limits=[0,10,30,65,130,245,430,700,1100,1700,2600,4000,6200],radii=[1.37,1.86,2.55,3.65,5.2,7.6,11,16,23,34,49,72,116]
 const sparkGeo=new T.OctahedronGeometry(1),sparks=new T.InstancedMesh(sparkGeo,new T.MeshBasicMaterial({color:0xffe35c}),18)
 sparks.frustumCulled=false;sparks.visible=false;scene.add(sparks)
@@ -302,7 +432,7 @@ function animateItem(a,f){
  }
 }
 function restart(){
- called=null;leave(true);sim.reset();sounds.stop();suspended.clear()
+ called=null;combat.exit();combat.reset();leave(true);sim.reset();sounds.stop();suspended.clear()
  for(let a of items)if(a.gone||a.fall){
   Object.assign(a,{gone:false,fall:false,tilt:0,drop:0,shrink:1});animateItem(a,1)
  }
@@ -312,8 +442,8 @@ function simulate(dt){
  const p=player.position
  clock+=dt
  sim.traffic(dt,p)
- if(!studio.active)hunt.update(dt,choice===1&&!over,clock)
- if(choice===2&&!over){
+ if(!studio.active)hunt.update(dt,choice===1&&!over&&!combat.active,clock)
+ if(choice===2&&!over&&!combat.active){
   radius+=(radii[level]-radius)*(1-Math.exp(-dt*3.2))
   pulse=Math.max(0,pulse-dt*1.6);gulp=Math.max(0,gulp-dt*3.3);feedback=Math.max(0,feedback-dt)
   $('gain').style.opacity=Math.min(1,feedback*4);$('gain').style.transform='translate(-50%,'+(feedback*18-20)+'px)'
@@ -332,7 +462,7 @@ function simulate(dt){
   mouth.scale.set(radius*(1+bounce+chew),radius*(1+bounce),radius*(1+bounce-chew+.036*Math.sin(clock*3)))
   mouth.position.y=.056+radius*.014
  }
- sparks.visible=pulse>0&&choice===2&&!over
+ sparks.visible=pulse>0&&choice===2&&!over&&!combat.active
  if(sparks.visible){
   for(let i=0;i<sparks.count;i++){
    const a=i*2.4,r=radius*(2.25-pulse)
@@ -359,7 +489,7 @@ function simulate(dt){
   animateItem(a,a.shrink)
  }
  contacts.count=0
- if(!over&&choice!==2&&!ride)contact(p.x,p.y,p.z,player.rotation.y,choice===0?.91:.37,choice===0?.74:.65)
+ if(!over&&choice!==2&&!ride&&!combat.active)contact(p.x,p.y,p.z,player.rotation.y,choice===0?.91:.37,choice===0?.74:.65)
  for(let list of prefabs.values()){
   let mesh=list.mesh;mesh.count=0
   if(over)continue
@@ -387,6 +517,7 @@ avatar.scale.multiplyScalar(size);avatar.position.y=-box.min.y*size
 const updateCharacters=attachCharacters(avatar,cat)
 progress(85,'正在还原新校门双塔')
 const updateZones=await createZones({scene,tiles,mat,unpack,data,sampleMat:api.sampleMaterial(applySurface.maps),spawn:new V(...[local(0,-39)[0],-9,local(0,-39)[1]])})
+if(combat&&combat.refreshFineZones)combat.refreshFineZones()
 let lift=0,yaw,pitch,dist,over=false,dirty=true,step=0,last=0,shadowPos=new V(1e4,0,0),keys={},pan=new V(),saved
 // An uninterrupted movement key combination keeps a fixed world bearing while
 // the camera catches up. Otherwise holding A/D would steer in a perpetual circle.
@@ -399,7 +530,7 @@ function resetMotion(){
  dragAt=-100
 }
 function takeOff(){
- if(leap||ride||over||choice===2||$('atlas').open||!$('loading').hidden)return
+ if(leap||ride||over||choice===2||combat.active||$('atlas').open||!$('loading').hidden)return
  const pounce=choice===1
  leap={pounce,time:0,duration:pounce?.49:.66,height:pounce?.77:1.23,
   angle:player.rotation.y,arc:0,land:0,blocked:false}
@@ -464,7 +595,7 @@ function leave(forced=false){
  return true
 }
 function interact(){
- if(over||choice!==0)return
+ if(over||choice!==0||combat.active)return
  if(ride){leave();return}
  const a=sim.nearest(player.position)
  if(!a)return
@@ -479,6 +610,25 @@ $('interact').onclick=interact
 $('laugh').onclick=()=>{if(choice===0&&!over&&!ride)sounds.voice()}
 $('meow').onclick=()=>{if(choice===1&&!over){meowAt=clock;sounds.meow()}}
 function actions(){
+ $('openMap').disabled=combat.active
+ $('view').disabled=combat.active
+ $('photo').disabled=combat.active
+ $('home').disabled=combat.active
+ modeButtons?.forEach(a=>{if(a.disabled!==combat.active)a.disabled=combat.active})
+ if(combat.active){
+  modeButtons?.forEach(a=>a.setAttribute('aria-pressed','false'))
+  $('leap').hidden=true;$('laugh').hidden=true;$('meow').hidden=true;$('interact').hidden=true;$('brake').hidden=true
+  $('moveHelp').hidden=true;$('driveHelp').hidden=true;$('leapHelp').hidden=true;$('navExtraHelp').hidden=true
+  $('touchHelp').hidden=true
+  $('combatTip').hidden=false
+  $('combatFireTouch').hidden=!touch
+  return
+ }
+ $('combatTip').hidden=true
+ $('touchHelp').hidden=false
+ $('navExtraHelp').hidden=false
+ modeButtons?.forEach((a,j)=>a.setAttribute('aria-pressed',String(choice===j)))
+ $('combatFireTouch').hidden=true
  const target=!over&&(ride||sim.nearest(player.position))
  const canLeap=!ride&&!over&&choice!==2
  $('leap').hidden=!touch||!canLeap
@@ -515,6 +665,7 @@ function switchWorld(from,to){
  shadowPos.x=1e4
 }
 function choose(i){
+ if(combat.active){notify('战斗中请先按 B 退出战斗再切换模式');return}
  if(ride&&!leave())return
  lift=0
  if(i!==choice){called=null;sounds.stop();meowAt=-100;switchWorld(choice,i)}
@@ -530,13 +681,17 @@ function choose(i){
  actor.visible=i===0;cat.visible=i===1;mouth.visible=i===2
  pitch=[.16,.17,1.165][i];dist=[camera.aspect<1?9.4:8.35,4.45,18][i]
  $('hud').hidden=i!==2;$('gain').hidden=i!==2
- document.querySelectorAll('#modes button').forEach((a,j)=>a.setAttribute('aria-pressed',i===j))
+  modeButtons.forEach((a,j)=>a.setAttribute('aria-pressed',String(i===j)))
  updateScore();dirty=true
 }
-document.querySelectorAll('#modes button').forEach((a,i)=>a.onclick=()=>choose(i))
+const modeButtons=[...document.querySelectorAll('#modes button:not(#combatButton)')]
+modeButtons.forEach((a,i)=>a.onclick=()=>choose(i))
 $('reset').onclick=()=>{restart();home()}
-function home(){called=null;leave(true);mode(false);yaw=.768;choose(choice);place(...local(0,-39));sim.settle(player.position);player.rotation.y=-yaw+Math.PI}
-function toggle(){resetMotion();if(!over){saved=[yaw,pitch,dist];mode(true);yaw=0;pitch=1.19;dist=innerWidth<innerHeight?1700:1400;pan.set(-30,0,0)}
+function home(){
+ if(combat.active){combat.exit();resetKeys()}
+ called=null;leave(true);if(over)toggle();yaw=.768;choose(choice);place(...local(0,-39));sim.settle(player.position);player.rotation.y=Math.PI-yaw;resetMotion();dirty=true
+}
+function toggle(){if(combat.active){notify('战斗中不能切换俯瞰，请先退出战斗');return}resetMotion();if(!over){saved=[yaw,pitch,dist];mode(true);yaw=0;pitch=1.19;dist=innerWidth<innerHeight?1700:1400;pan.set(-30,0,0)}
 else{mode(false);[yaw,pitch,dist]=saved}}
 home();$('home').onclick=home;$('view').onclick=toggle
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
@@ -582,11 +737,21 @@ function resetKeys(){
 window.addEventListener('keydown',e=>{
  if(e.ctrlKey||e.metaKey||e.altKey||!$('loading').hidden)return
  const k=inputKey(e)
+ if(combat.active){
+  if(studio.key(e,k))return
+  if(['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright',' ','shift'].includes(k)){
+   e.preventDefault();keys[k]=true
+  }
+  if(combat.handleKey(e,k))return
+  e.preventDefault();return
+ }
+ if(combat.handleKey(e,k))return
  if(studio.key(e,k))return
  if(k==='f'){e.preventDefault();if(!e.repeat)studio.open();return}
  if(k==='g'){e.preventDefault();if(!e.repeat)mapUI?.show();return}
  if($('atlas').open)return
- if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault()
+ if(k==='x'&&!e.repeat&&!studio.active){e.preventDefault();combat.reset(false);return}
+ if(['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault()
  keys[k]=true
  if(e.repeat)return
  if(k===' ')takeOff()
@@ -794,7 +959,9 @@ function paint(){
  updateMoving(clock,player.position,over,choice)
  updateWater(clock,player.position,over,choice)
  target.setSize(screen.x,screen.y)
+ const shakeOn=combat.beforePaint?combat.beforePaint(camera):false
  renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.setRenderTarget(null);renderer.render(finalScene,flatCam)
+ if(shakeOn)combat.afterPaint(camera)
 }
 
 // Use a single translucent version of obstructing scenery. Falling pieces stay opaque.
@@ -825,6 +992,17 @@ function avoidRails(dt){
 }
 const blockers=items.filter(a=>a.mesh&&!a.district&&a.h>3)
 function revealPlayer(dt){
+ // In combat the camera follows the vehicle, not `player`; fading blockers there
+ // leaves 8.5%-opacity ghost walls floating across the crosshair. Restore all and skip.
+ if(combat.active){
+  for(const a of faded){
+   const m=a.mesh.material
+   if(m&&m!==mat){a.mesh.material=mat;m.dispose()}
+   a.mesh.userData.revealHidden=false
+  }
+  faded.clear()
+  return
+ }
  const eye=player.position.clone();eye.y+=choice===0?1.16:choice===1?.5:.3
  const span=rayDir.subVectors(eye,camera.position).length()
  sight.set(camera.position,rayDir.normalize());sight.far=span-.3
@@ -853,6 +1031,9 @@ function revealPlayer(dt){
 function frame(now){
  if($('atlas').open||gl.isContextLost()){last=now;window.requestAnimationFrame(t=>frame(t));return}
  let dt=Math.min(.1,(now-last)/1000);last=now
+ if(window.__combatFreezeFrame){dt=0;dirty=true}
+  if(wasCombat&&!combat.active){actor.visible=choice===0&&!ride;cat.visible=choice===1;mouth.visible=choice===2;dirty=true}
+  wasCombat=combat.active
  if(studio.active&&!studio.posing){
   // Freeze the simulation and the live pose while the camera is moving.
   studio.update(dt);sky.position.copy(camera.position)
@@ -861,7 +1042,7 @@ function frame(now){
   for(const o of tiles){
    const b=o.boundingSphere||o.geometry.boundingSphere
    const d2=(b.center.x+o.position.x-camera.position.x)**2+(b.center.z+o.position.z-camera.position.z)**2
-   o.visible=!o.userData.gone&&(choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
+   o.visible=!o.userData.gone&&!o.userData.combatChunks&&(choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
   }
   if(updateZones(camera.position,false,choice))renderer.shadowMap.needsUpdate=true
   updateGrass?.(camera.position,clock,choice!==2)
@@ -884,9 +1065,18 @@ function frame(now){
   view.zoom=target/dist;dirty=true
  }
  let moving=false
- const pouncing=leap?.pounce&&leap.time<leap.duration
- if(leap)advanceLeap(dt)
- if(!over&&ride){
+ const pouncing=!combat.active&&leap&&leap.pounce&&leap.time<leap.duration
+ if(combat.setViewVisible)combat.setViewVisible(!over&&choice!==2)
+ const combatState=combat.update(dt,keys)
+ if(!combat.active&&leap)advanceLeap(dt)
+ if(combat.active){
+  moving=combatState.moving
+  yaw=combat.heading
+  const targetPitch=combat.type==='plane'?.2:.13
+  pitch+=(targetPitch-pitch)*(1-Math.exp(-dt*8))
+  actor.visible=cat.visible=mouth.visible=false
+  dirty=true
+ }else if(!over&&ride){
   sim.drive(p,dt,f,r,keys[' '])
   player.rotation.y=ride.angle
   actor.rotation.x=-(ride.slope||0)
@@ -908,33 +1098,37 @@ function frame(now){
   }
   dirty=true
  }else view.input=null
- if(!studio.active&&!over&&choice!==2&&!fingers.size&&!drivingPointer){
+  if(!studio.active&&!over&&choice!==2&&!fingers.size&&!drivingPointer&&!combat.active){
   if((moving||pouncing)&&clock-dragAt>1.35)view.manual=false
   if(!view.manual){
    const d=arc(Math.PI-player.rotation.y-yaw)
    yaw+=clamp(d*(1-Math.exp(-dt*6)), -4.5*dt,4.5*dt)
   }
  }
+  if(!combat.active&&combatState.animating)dirty=true
  const s=Math.sin(yaw),c=Math.cos(yaw)
  if(!over){
   simulate(dt);dirty=true
-  updateCharacters(clock,step,moving,choice,clock-meowAt,!!ride?.bike,(ride?.stride||0)*.34*1.7,leap)
+  updateCharacters(clock,step,moving&&!combat.active,choice,clock-meowAt,!!ride?.bike,(ride?.stride||0)*.34*1.7,combat.active?null:leap)
  }else if(dirty)simulate(0)
  if(dirty){
-  let aim=over?pan:p.clone().add(new V(0,choice===2?.25:choice===1?Math.min(1.03,dist*.24)*hunt.size:Math.min(2.65,dist*.285),0))
-  if(leap)aim.y+=leap.arc*leap.height*.22
-  camera.position.set(-s*Math.cos(pitch),Math.sin(pitch),c*Math.cos(pitch)).multiplyScalar(!over&&choice===2?Math.min(2040,(dist/18)*(18+10.2*(radius-1.37))/Math.min(1,Math.max(.54,camera.aspect*1.25))):!over&&choice===1?dist*hunt.size:dist).add(aim)
+  let aim=over?pan:combat.active?combat.aimPoint():p.clone().add(new V(0,choice===2?.25:choice===1?Math.min(1.03,dist*.24)*hunt.size:Math.min(2.65,dist*.285),0))
+  if(leap&&!combat.active)aim.y+=leap.arc*leap.height*.22
+  camera.position.set(-s*Math.cos(pitch),Math.sin(pitch),c*Math.cos(pitch)).multiplyScalar(!over&&choice===2?Math.min(2040,(dist/18)*(18+10.2*(radius-1.37))/Math.min(1,Math.max(.54,camera.aspect*1.25))):!over&&choice===1&&!combat.active?dist*hunt.size:dist).add(aim)
   if(choice===2&&!over){scene.fog.density=.0022/(1+radius*.11)}else if(!over)scene.fog.density=.0022
   if(!over)camera.position.y=Math.max(camera.position.y,height(camera.position.x,camera.position.z)+.7)
   if(studio.active)studio.update(dt)
-  else{avoidRails(dt);camera.lookAt(aim)}
+    else{avoidRails(dt);camera.lookAt(aim)}
+  if(combat.active)placeCombatCamera(false,dt)
+  if(combat.presentFrame)combat.presentFrame(camera,dt)
   sky.position.copy(camera.position)
   for(let o of tiles){
    const b=o.boundingSphere||o.geometry.boundingSphere
    const d2=(b.center.x+o.position.x-p.x)**2+(b.center.z+o.position.z-p.z)**2
-   o.visible=!o.userData.gone&&(over||choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
+   o.visible=!o.userData.gone&&!o.userData.combatChunks&&(over||choice===2||d2<((api.lite&&!studio.active?540:970)+b.radius)**2)
   }
-  if(!over&&(shadowPos.distanceTo(p)>15||effects.size&&Math.floor(clock*9)!==Math.floor((clock-dt)*9))){shadowPos.copy(p);sun.position.copy(p).add(new V(-90,105,-27));sun.target.position.copy(p);renderer.shadowMap.needsUpdate=true}
+  const combatShadowTick=(combat.active||combatState.animating)&&(Math.floor(clock*8)!==Math.floor((clock-dt)*8))
+  if(!over&&(shadowPos.distanceTo(p)>15||combatShadowTick||effects.size&&Math.floor(clock*9)!==Math.floor((clock-dt)*9))){shadowPos.copy(p);sun.position.copy(p).add(new V(-90,105,-27));sun.target.position.copy(p);renderer.shadowMap.needsUpdate=true}
   revealPlayer(dt)
   if(updateZones(studio.active?camera.position:p,over,choice))renderer.shadowMap.needsUpdate=true
   updateFoliage(p,clock,over,choice,radius,ride)

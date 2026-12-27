@@ -217,8 +217,9 @@ if(!Yushi.lite){
  <div class="atlas-bottom"><button id="callBus"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="4"/><path d="M4 7h16M4 13h16M8 16h1m6 0h1M7 19v2m10-2v2"/></svg>呼叫校车</button><span id="mapHint" role="status"></span><span class="map-extra">绿色为校车 · 浅绿为预计位置　滚轮缩放</span></div>
 </dialog>
 <div id="arrival" role="status" hidden></div>
-<nav><div class="desktop" id="moveHelp">WASD / 方向键移动　Shift 加速　右键按住移动</div><div class="desktop"><span id="leapHelp" hidden></span>　G 打开地图　点击校内传送</div><div class="desktop" id="driveHelp" hidden>W S 前进倒车　A D 转向　空格刹车</div><div class="touch">首次加载请保持页面打开 · 建议用系统浏览器</div>
-<div id="tip" hidden>双击前往附近道路</div>
+<nav><div class="desktop" id="moveHelp">WASD / 方向键移动　Shift 加速　右键按住移动</div><div class="desktop" id="navExtraHelp"><span id="leapHelp" hidden></span>　G 打开地图　点击校内传送</div><div class="desktop" id="driveHelp" hidden>W S 前进倒车　A D 转向　空格刹车</div><div class="touch" id="touchHelp">首次加载请保持页面打开 · 建议用系统浏览器</div>
+ <div id="combatTip" role="status" hidden></div>
+ <div id="tip" hidden>双击前往附近道路</div>
 <button id="home"><span class="desktop">R </span>回新校门</button><button id="view"><span class="desktop">V </span><span class="label">俯瞰</span></button><button id="photo" title="进入拍照模式 · P 可直接保存照片"><span class="desktop">F </span>拍照</button><button id="full">全屏</button></nav>
 <div id="pad"><button data-key="w">↑</button><button data-key="a">←</button><button data-key="s">↓</button><button data-key="d">→</button></div>
 <div id="actions">
@@ -226,6 +227,7 @@ if(!Yushi.lite){
 <button id="laugh" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M6.8 10q1.8-3.5 3.6 0m3.2 0q1.8-3.5 3.6 0M7 13h10q-1 5-5 5t-5-5Z"/></svg>笑一声 <kbd class="desktop">M</kbd></button>
 <button id="meow" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 12V4l5 3h6l5-3v8a8 7 0 1 1-16 0ZM8 12h.1m7.8 0h.1m-6 3q2 3 4 0"/></svg>喵一声 <kbd class="desktop">M</kbd></button>
 <button id="interact" hidden><span id="actionLabel"></span><kbd class="desktop">E</kbd></button>
+ <button id="combatFireTouch" hidden>开火</button>
 <button id="brake" data-key=" " hidden>刹车</button></div>
 
 <section id="studio" aria-label="拍照模式" hidden>
@@ -287,6 +289,7 @@ if(!Yushi.lite){
 <button title="奶娃 (1)"><svg viewBox="0 0 40 40"><path fill="#ffc91f" d="M4 26Q3 17 8 14 7 5 15 6L20 8Q32 3 32 14C42 24 33 36 20 36 11 36 5 33 4 26Z"/><ellipse cx="20" cy="29" rx="10" ry="5" fill="#ffeba0" stroke="none"/><path d="M14 21q6 6 12 0" fill="none"/><circle cx="13" cy="14" r="3" fill="#3c553a"/><circle cx="27" cy="14" r="3" fill="#3c553a"/></svg>奶娃<small>1</small></button>
 <button title="猫咪 (2)"><svg viewBox="0 0 40 40"><path fill="#f8a852" d="M5 20 6 5 16 11Q20 9 25 11L34 5 35 21Q39 35 20 35 2 35 5 20Z"/><ellipse cx="20" cy="28" rx="11" ry="6" fill="#fff0cd" stroke="none"/><path d="M13 20v3m14-3v3m-9 2 2 2 2-2" stroke-linecap="round"/><path d="M20 11v5m-5-4v3m10-3v3" stroke="#b95921"/></svg>猫咪<small>2</small></button>
 <button title="奶嘴模式 (3)"><svg viewBox="0 0 40 40"><ellipse cx="20" cy="23" rx="18" ry="13" fill="#ffca1f"/><ellipse cx="20" cy="24" rx="13" ry="9" fill="#4b1b31"/><ellipse cx="20" cy="29" rx="8" ry="3.5" fill="#ff6e86" stroke="none"/><g fill="#fff4ac"><circle cx="12" cy="11" r="6"/><circle cx="28" cy="11" r="6"/></g><circle cx="12" cy="11" r="2.6"/><circle cx="28" cy="11" r="2.6"/></svg>奶嘴模式<small>3</small></button>
+ <button id="combatButton" title="进入坦克与飞机战斗模式" aria-pressed="false"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path fill="#6c805e" d="M5 24h30l-3 7H8z"/><path fill="#8ea873" d="M12 24v-7h12l6 7z"/><path d="M22 17h12M31 17v-4"/><circle cx="11" cy="32" r="3" fill="#273943"/><circle cx="29" cy="32" r="3" fill="#273943"/></svg>战斗<small>B</small></button>
 </div>
 <section id="hud" hidden><div><span id="level"></span><span><span id="score">0</span> 分</span></div><div class="track"><span id="bar"></span></div><div><span id="next"></span><button id="reset">重新开始</button></div></section>
 <div id="gain" hidden></div>

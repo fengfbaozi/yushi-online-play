@@ -10,7 +10,7 @@ for(const name of ['points.json','roads.json','district-rails.json','chunks/inde
 }
 write('game/start.css',styles.map(read).join('\n'))
 write('game/start.js',sources.map(name=>(name==='main.js'?'Yushi.startup='+JSON.stringify(startup)+';\n':'')+read(name)).join('\n;\n'))
-const files=['index.html','credits.txt','LICENSE.md','game/start.js','game/start.css',...['gate.webp','alipay.png','wechat.png','light.webp','atlas.webp','laugh.mp3','meow.mp3','local-data/three-license.txt'].map(f=>'game/'+f)]
+const files=['index.html','credits.txt','LICENSE.md','game/start.js','game/start.css',...['gate.webp','alipay.png','wechat.png','light.webp','atlas.webp','laugh.mp3','meow.mp3','local-data/three-license.txt','local-data/combat-tank.glb.js','local-data/combat-plane.glb.js'].map(f=>'game/'+f)]
 for(const folder of ['fast','chunks','textures']){
  const dir='game/local-data/'+folder+'/'
  for(const file of fs.readdirSync(dir).sort()){

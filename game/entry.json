@@ -20,6 +20,12 @@
     "stops.js",
     "campus-ui.js",
     "cat-hunt.js",
+    "vendor/game-vfx.global.js",
+    "vendor/game-vfx-three.global.js",
+    "combat-fx.js",
+    "combat-hud.js",
+    "combat-structure.js",
+    "combat.js",
     "photo.js",
     "main.js"
   ],
@@ -27,6 +33,7 @@
     "game.css",
     "atlas.css",
     "boot.css",
-    "photo.css"
+    "photo.css",
+    "combat.css"
   ]
 }

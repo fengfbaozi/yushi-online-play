@@ -9,6 +9,10 @@ https://polyhaven.com/a/concrete_wall_004
 https://polyhaven.com/a/granite_tile_02
 https://polyhaven.com/a/grass_ground
 
+Combat vehicles from Tevy (CC0 1.0)
+Main Battle Tank · https://tevy.dev/models/main-battle-tank/v1/lod1.glb
+Stealth Fighter · https://tevy.dev/models/stealth-fighter/v1/lod1.glb
+
 Three.js
 The MIT License
 
@@ -54,3 +58,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+战斗爆炸/建筑坍塌/碎块/冲击波/烟雾尾迹/水面爆炸特效：搬用并离线内置自开源项目 adatechnology-game-kit 中的 @adatechnology/game-vfx 与 @adatechnology/game-vfx-three（官方浏览器 IIFE 构建，未改动逻辑，仅移除 sourcemap 引用并内联进 game/start.js）。
+Source: https://github.com/Andersonfrfilho/adatechnology-game-kit
+Files: game/vendor/game-vfx.global.js, game/vendor/game-vfx-three.global.js, game/vendor/LICENSE-adatechnology.txt
+
+战斗瞄准准星（圆环、刻度、中心点、开火后坐缩放动画）、命中反馈扩散金环与屏幕投影计算：参考并移植自开源项目 Hammas3D 的 js/hud.js（按其 MIT 许可保留版权署名，并结合本游戏坦克装填环与战机目标锁定框做了扩展）。
+Source: https://github.com/Jung217/Hammas3D/blob/main/js/hud.js
+Files: game/combat-hud.js, game/combat.css（另附 game/vendor/LICENSE-hammas3d.txt）
+
+上述代码均按 MIT License 使用，许可证全文见 game/vendor/LICENSE-adatechnology.txt 与 game/vendor/LICENSE-hammas3d.txt。

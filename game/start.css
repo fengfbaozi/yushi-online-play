@@ -287,3 +287,63 @@ body.composing>:is(header,nav,aside,footer,#bulletin,#modes,#gain,#actions,#arri
  body.composing.posing #pad{bottom:18px}
 }
 @media(max-height:520px) and (max-width:685px){#poseOptions{left:10px;top:60px;transform:none}body.composing.posing #pad{bottom:128px}}
+
+
+/* 战斗模式不做专用面板：提示词直接复用右下角 nav 纯文字区域 */
+#combatTip{display:block;width:max-content;max-width:min(640px,calc(100vw - 40px));white-space:pre-line;text-align:right;color:#f4fff9;font-weight:600;font-size:12px;line-height:1.8;margin:0 0 2px auto;pointer-events:none}
+#combatTip[hidden]{display:none!important}
+#combatButton[aria-pressed=true]{background:#ffe278df;color:#25313d}
+/* Lift right-bottom plain-text tips above the centered bottom mode bar so long combat lines never tuck under it */
+nav:has(#combatTip:not([hidden])){bottom:76px}
+@media(pointer:coarse){
+ /* 触屏净空带：方向圆盘 #pad 下沿(y≈714)与底部模式栏上沿(y≈766)之间、雷达右侧 */
+ #combatTip{position:fixed;right:14px;bottom:81px;width:min(340px,calc(100vw - 146px));max-width:calc(100vw - 146px);font-size:11px;line-height:1.4;margin:0}
+ nav:has(#combatTip:not([hidden])){bottom:81px}
+}
+
+
+/* Combat crosshair / lock / hit feedback.
+   Crosshair ring, ticks, dot, recoil keyframes and expanding hit-ring adapted from Hammas3D (MIT, Copyright (c) 2026 C.J.Chien).
+   Pure vector & text elements, pointer-events:none, never blocks touch or mouse. */
+#combatAimLayer{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+#cbReticle{position:fixed;left:0;top:0;width:76px;height:76px;pointer-events:none;filter:drop-shadow(0 0 3px rgba(0,0,0,.85)) drop-shadow(0 1px 2px rgba(0,0,0,.65));will-change:transform,opacity}
+.cb-reticle-svg{display:block;width:100%;height:100%;overflow:visible}
+.cb-ring{fill:none;stroke:rgba(255,255,255,.92);stroke-width:2}
+.cb-tick{stroke:rgba(255,255,255,.96);stroke-width:2.4;stroke-linecap:round}
+.cb-dot{fill:#fff}
+.cb-reload{fill:none;stroke:#ffd166;stroke-width:2.6;stroke-linecap:round;opacity:.9}
+#cbReticle.is-ready .cb-reload{stroke:#8dff9a}
+#cbReticle.is-plane .cb-reload{stroke:#8ce8ff}
+#cbReticle.on-target .cb-ring,#cbReticle.on-target .cb-tick{stroke:#ff6b42}
+#cbReticle.on-target .cb-dot{fill:#ff6b42}
+#cbReticle.fire .cb-reticle-svg{animation:cb-crosshair-recoil .2s ease-out}
+@keyframes cb-crosshair-recoil{0%{transform:scale(1)}45%{transform:scale(1.24)}100%{transform:scale(1)}}
+.cb-reticle-svg{transform-origin:50% 50%}
+.cb-range{position:absolute;left:50%;top:calc(100% - 2px);transform:translateX(-50%);color:rgba(255,246,222,.96);font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-shadow:0 1px 2px #000,0 0 4px rgba(0,0,0,.95),0 0 1px #000;white-space:nowrap}
+
+#cbLockBox{position:fixed;left:0;top:0;pointer-events:none;will-change:transform}
+.cb-lock-svg{display:block;width:64px;height:64px;overflow:visible;filter:drop-shadow(0 0 4px rgba(0,0,0,.85))}
+.cb-lock-path{fill:none;stroke:#ffd166;stroke-width:4;stroke-linecap:square;vector-effect:non-scaling-stroke}
+.cb-lock-ring{fill:none;stroke:#ffd166;stroke-width:1.5;vector-effect:non-scaling-stroke;opacity:0}
+#cbLockBox.is-locked .cb-lock-path{stroke:#ff4d3d}
+#cbLockBox.is-locked .cb-lock-ring{stroke:#ff4d3d;opacity:.65}
+#cbLockBox.is-soft .cb-lock-path{stroke:#ffd166}
+.cb-lock-label{position:absolute;left:50%;top:calc(100% + 3px);transform:translateX(-50%);font:700 11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#ffd166;text-shadow:0 1px 2px #000,0 0 4px rgba(0,0,0,.95),0 0 1px #000;white-space:nowrap}
+#cbLockBox.is-locked .cb-lock-label{color:#ff6b57}
+
+.cb-hit-ring{position:fixed;width:8px;height:8px;margin:-4px 0 0 -4px;border:2.5px solid rgba(255,221,90,.96);border-radius:50%;pointer-events:none;box-shadow:0 0 4px rgba(0,0,0,.6);animation:cb-hit-ring .36s ease-out forwards}
+.cb-hit-ring.kill{width:10px;height:10px;border-color:#ff4d3d;border-width:3px;animation:cb-kill-ring .5s ease-out forwards}
+@keyframes cb-hit-ring{0%{transform:scale(1);opacity:1}100%{transform:scale(8);opacity:0}}
+@keyframes cb-kill-ring{0%{transform:scale(1);opacity:1}100%{transform:scale(11);opacity:0}}
+.cb-hitmark{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;pointer-events:none;filter:drop-shadow(0 0 3px rgba(0,0,0,.8));animation:cb-hitmark-anim .34s ease-out forwards}
+.cb-hitmark path{stroke:#ffe89a;stroke-width:3;stroke-linecap:round;fill:none}
+.cb-hitmark.kill{width:58px;height:58px;margin:-29px 0 0 -29px;animation:cb-hitmark-kill .48s ease-out forwards}
+.cb-hitmark.kill path{stroke:#ff4d3d;stroke-width:4.2}
+@keyframes cb-hitmark-anim{0%{transform:scale(1.35);opacity:1}100%{transform:scale(.9);opacity:0}}
+@keyframes cb-hitmark-kill{0%{transform:scale(1.45);opacity:1}65%{transform:scale(1);opacity:1}100%{transform:scale(.85);opacity:0}}
+
+@media (pointer:coarse){
+ #cbReticle{width:64px;height:64px}
+ .cb-range{font-size:10px}
+ #combatTip{right:14px}
+}

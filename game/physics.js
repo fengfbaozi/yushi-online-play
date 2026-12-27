@@ -464,5 +464,6 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
  return {dispatch,freeGround,setCatSize:v=>catSize=v,step,nearest,enter,exit,drive,traffic,reset,visible,obstacle,settle,mode:i=>mode=i}
 }
 
+api.invalidatePhysicsGeometry=g=>{try{groups.delete(g)}catch(e){}}
 Object.assign(api,{cleanRoutes,physics,campusTraffic})
 })(globalThis.Yushi,globalThis.THREE)

@@ -274,6 +274,17 @@ function waterWorld({scene,renderer,camera,floors,player}){
   }
   return false
  }
+ updateWater.waterLevelAt=(x,z,h=-Infinity)=>{
+  for(const {y,box,faces} of levels){
+   if(h>y+.04||x<box.min.x||x>box.max.x||z<box.min.z||z>box.max.z)continue
+   for(const a of faces){
+    if(x<a.x0||x>a.x1||z<a.z0||z>a.z1)continue
+    const dx=x-a.x,dz=z-a.z,u=dx*a.ax+dz*a.az,v=dx*a.bx+dz*a.bz
+    if(u>=-.00001&&v>=-.00001&&u+v<1.00001)return y
+   }
+  }
+  return null
+ }
  return updateWater
 }
 

@@ -13,6 +13,10 @@
 !/game/boot.css
 !/game/campus-ui.js
 !/game/cat-hunt.js
+!/game/combat.css
+!/game/combat.js
+!/game/local-data/combat-tank.glb.js
+!/game/local-data/combat-plane.glb.js
 !/game/character-motion.js
 !/game/details.js
 !/game/district-rails.js
@@ -163,6 +167,11 @@
 !/LICENSE.md
 !/tools/*.py
 !/tools/*.cjs
+!/game/combat-fx.js
+!/game/combat-hud.js
+!/game/combat-structure.js
+!/game/vendor/*.js
+!/game/vendor/*.txt
 /_dev/
 *.blend
 *.blend[0-9]*
