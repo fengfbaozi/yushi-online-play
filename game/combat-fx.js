@@ -61,6 +61,15 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
     shock:{duration:.28},
     shake:1.3
    })
+   derive('missile_ground','pg7v',{
+    fireballs:20, heat:.88,
+    smoke:Object.assign({},G.EXPLOSIONS.pg7v.smoke,{count:16,life:3.2}),
+    chunks:{count:14,colors:[9078140,10197468,7301730],hot:.25},
+    flash:Object.assign({},G.EXPLOSIONS.pg7v.flash,{light:48,life:.38,intensity:3.8}),
+    shock:{duration:.3},
+    shake:1.45,
+    push:10
+   })
    derive('small_hit_burst','m72_66mm',{
     chunks:{count:2,colors:[9078140,10197468],hot:.2},
     mark:{scorch:0},
@@ -201,16 +210,20 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
    // Ground fire only on/near the ground — never floating on a high wall facade.
    if(sourceKey&&point.y-gy<5)ok(()=>world.fire({ point:[point.x,gy+.2,point.z], radius:1.5, height:3.2, life:7, source:sourceKey }))
   }else if(kind==='chunk'){
-   // Per-chunk break: lightweight concrete dust only (real 3D chunk meshes + brick chips carry the visual).
-   ok(()=>world.burst('dust',[point.x+nx*.5,point.y+ny*.5,point.z+nz*.5],[nx,Math.max(.3,ny),nz],4,2.4))
+   // Per-chunk break: lightweight concrete dust + fine grit sprites (real 3D chunk meshes + brick chips carry the visual).
+   const cp=[point.x+nx*.5,point.y+ny*.5,point.z+nz*.5]
+   ok(()=>world.burst('dust',cp,[nx,Math.max(.3,ny),nz],4,2.4))
+   ok(()=>world.burst('chips',cp,[nx,Math.max(.25,ny),nz],4,2.6))
   }else if(kind==='blockDust'){
-   // Ordinary building block fracture: one small billowing dust puff per dropping storey block.
-   ok(()=>world.burst('dust',[point.x,point.y,point.z],[(Math.random()-.5)*.5,1,(Math.random()-.5)*.5],7,2.4))
+   // Ordinary building block fracture: small billowing dust puff, count scales with block size.
+   const n=Math.max(2,Math.round(7*clamp(scaleOpt||1,.4,1.4)))
+   ok(()=>world.burst('dust',[point.x,point.y,point.z],[(Math.random()-.5)*.5,1,(Math.random()-.5)*.5],n,2.4))
   }else if(kind==='blockLand'){
-   // Block hitting the ground: low ground-hugging dust ring + fine grit.
-   const gp=[point.x,Math.max(gy+.45,point.y),point.z]
-   ok(()=>world.burst('dust',gp,[0,1,0],8,3.4))
-   ok(()=>world.burst('dust',gp,[1,0.15,.4],4,2.2))
+   // Block hitting the ground: low ground-hugging dust ring + fine grit/chips.
+   const gp=[point.x,Math.max(gy+.45,point.y),point.z],s=clamp(scaleOpt||1,.35,1.4)
+   ok(()=>world.burst('dust',gp,[0,1,0],Math.max(2,Math.round(8*s)),3.4))
+   ok(()=>world.burst('dust',gp,[1,0.15,.4],Math.max(1,Math.round(4*s)),2.2))
+   ok(()=>world.burst('chips',gp,[0,1,0],Math.max(3,Math.round(8*s)),3.0))
   }else if(kind==='collapse'){
    // Whole-section collapse: brick masonry blast + masonry dust clouds (no building_collapse showroom timeline).
    const r=scaleOpt||1

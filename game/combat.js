@@ -91,6 +91,7 @@ function combatSystem({
   cooldown:0,destroyed:0,shotsFired:0,loading:false,
   lastFireAt:-1e9,lastHitAt:-1e9,lastDestroyAt:-1e9,lastFireLock:false,
   nearCount:0,nearAt:0,lockRec:null,lockAt:0,viewVisible:true,
+  score:0,combo:0,comboMax:0,comboAt:-1e9,lastGain:0,nextMilestone:10,crushedTraffic:0,
   wallHitFx:0,scorchSpawned:0,craterSpawned:0,wallChipsSpawned:0,chunksCollapsed:0
  }
  const projectiles=[],effects=[],destruction=[],shaking=[]
@@ -336,6 +337,19 @@ function combatSystem({
   return dec
  }
 
+ // Non-wall impacts (ground / tree / vehicle): small 3D masonry-like debris spray only,
+// no wall-oriented scorch/crater decals floating at the contact point.
+ function spallDebris(point,n,count,maxS=.16){
+  const nn=n&&n.lengthSq()>1e-6?n.clone().normalize():new V(0,1,0)
+  for(let i=0;i<count;i++){
+   const vel=nn.clone().multiplyScalar(2.5+Math.random()*5)
+   vel.x+=(Math.random()-.5)*5;vel.y+=1.2+Math.random()*3.4;vel.z+=(Math.random()-.5)*5
+   const s=.06+Math.random()*maxS,pos=point.clone().addScaledVector(nn,.12+Math.random()*.2)
+   const gy=height(pos.x,pos.z)
+   const e=addParticle(chipGeo,chipMats[i%3],pos,s,vel,1+Math.random()*.5,0,-22,'chip',null)
+   if(e){e.spinX=(Math.random()-.5)*14;e.spinZ=(Math.random()-.5)*14;e.floorY=(gy>-60?gy:pos.y-8)+s*.8;state.wallChipsSpawned++}
+  }
+ }
  function wallContactFX(point,normal,rec,strong=true,blastKind=null,blastPower=null,emitBlast=true){
   const n=normal&&normal.lengthSq()>1e-6?normal.clone().normalize():new V(0,1,0)
   // Decal is parented to the struck mesh (chunk or building block) BEFORE damage is applied,
@@ -490,17 +504,15 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
  }
  function chunkBreakBurst(rec){
   const a=rec.a,c=new V(a.x,a.y+rec.hitH*.45,a.z)
-  // Stagger dust emissions so mass collapses billow instead of spawning 300 overlapping emitters.
-  if((((rec.id*37)%10)+10)%10<6){
-   if(fx&&fx.available)fx.explode(c,'chunk',null,1)
-   else addParticle(sphereGeo,wallDustMat,c,1.4,new V(0,.8,0),.9,1.8,0,'wdust')
-  }
+  // 每个碎块断裂都带起一小团尘雾与细碎石屑，颗粒更密（game-vfx 粒子池有上限，不会无限叠加）。
+  if(fx&&fx.available)fx.explode(c,'chunk',null,1)
+  else addParticle(sphereGeo,wallDustMat,c,1.4,new V(0,.8,0),.9,1.8,0,'wdust')
   // Local masonry chips spalling off the breaking block (bounce on ground, short-lived).
   const gyBase=height(a.x,a.z)
-  for(let i=0;i<3;i++){
-   const vel=new V((Math.random()-.5)*10,1.5+Math.random()*5,(Math.random()-.5)*10)
-   const s=.12+Math.random()*.2,pos=c.clone()
-   pos.x+=(Math.random()-.5)*rec.hitR*.7;pos.y+=(Math.random()-.5)*1.2;pos.z+=(Math.random()-.5)*rec.hitR*.7
+  for(let i=0;i<5;i++){
+   const vel=new V((Math.random()-.5)*12,1.8+Math.random()*6,(Math.random()-.5)*12)
+   const s=.09+Math.random()*.2,pos=c.clone()
+   pos.x+=(Math.random()-.5)*rec.hitR*.8;pos.y+=(Math.random()-.5)*1.5;pos.z+=(Math.random()-.5)*rec.hitR*.8
    const e=addParticle(chipGeo,chipMats[i%3],pos,s,vel,1.2+Math.random()*.6,0,-22,'chip',null)
    const gy=height(pos.x,pos.z)
    if(e){e.spinX=(Math.random()-.5)*15;e.spinZ=(Math.random()-.5)*15;e.floorY=(gy>-60?gy:(gyBase>-60?gyBase:0))+s*.8;state.wallChipsSpawned++}
@@ -529,6 +541,30 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(delay<=0){chunkBreakBurst(rec);destruction[destruction.length-1].burstDone=true}
   if(rec.group){rec.group.supportDirty=true;rec.group.physicsDirty=true}
  }
+ // ---- 战果积分与连击（4.5 秒内连续摧毁同一目标群可叠连击倍率，最高 ×3.25） ----
+ const COMBO_WINDOW=4500
+ function killPoints(rec){
+  const a=rec.a
+  if(rec.building)return a.kind==='Fence'?20:(rec.baseHp>=5?150:100)
+  const k=a.kind
+  if(k==='Tree'||k==='Bush')return 15
+  if(k==='Bus')return 100
+  if(k==='Car'||k==='Taxi')return 60
+  if(rec.prop)return 12
+  return 30
+ }
+ function awardKill(points){
+  const now=performance.now()
+  if(state.combo>0&&now-state.comboAt<=COMBO_WINDOW)state.combo++
+  else state.combo=1
+  state.comboAt=now
+  if(state.combo>state.comboMax)state.comboMax=state.combo
+  const mult=1+Math.min(state.combo-1,9)*.25
+  const gain=Math.round(points*mult)
+  state.lastGain=gain
+  state.score+=gain
+  return gain
+ }
  function finishDestroy(rec,silentBlast=false,impactPos=null){
   const a=rec.a,snap=touched.get(a)
   removeShaking(a)
@@ -556,7 +592,9 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    onDirty?.()
    return
   }
+  const fresh=!destroyedSet.has(rec)
   destroyedSet.add(rec)
+  if(fresh)awardKill(killPoints(rec))
   if(!silentBlast&&fx&&fx.available){
    const p=impactPos||new V(a.x,a.y+Math.min(3,rec.hitH*.25),a.z)
    if(rec.building)fx.explode(p,'collapse',null,clamp(rec.hitR/11,.5,1.1),'bld-'+rec.id)
@@ -569,7 +607,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
 // 对非精细切片的建筑块（Architecture，涵盖全校 350+ 栋/段建筑）：在摧毁瞬间按楼层与平面格子
 // 把原网格的三角形分组为独立刚体块（共享原材质与顶点色，无需裁剪三角形，也不破坏原渲染几何），
 // 各块错峰倾斜、外倒、下坠、落地扬尘并最终退场，取代原先“整栋建筑像积木一样整体下沉”。
-const MAX_BUILDING_BLOCKS=12
+const MAX_BUILDING_BLOCKS=24
 let buildingBlocksSpawned=0
 function disposeBlockMesh(b){
  if(!b||!b.mesh)return
@@ -619,8 +657,14 @@ function buildBuildingBlocks(rec){
  }
  const Wx=x1-x0,Wy=y1-y0,Wz=z1-z0
  if(Wy<4.5||Wx<=.5||Wz<=.5)return null
- let ny=clamp(Math.round(Wy/7.5),2,5),nx=Wx>13?2:1,nz=Wz>13?2:1
- while(nx*ny*nz>MAX_BUILDING_BLOCKS){if(ny>2)ny--;else if(nx>1)nx--;else if(nz>1)nz--;else break}
+ // 更细的楼层/开间网格：每层约 4.4m、平面每格约 11m；超预算时优先合并平面格子，保留楼层细分。
+ let ny=clamp(Math.round(Wy/4.4),2,7),nx=clamp(Math.ceil(Wx/11),1,4),nz=clamp(Math.ceil(Wz/11),1,4)
+ while(nx*ny*nz>MAX_BUILDING_BLOCKS){
+  if(nx>=nz&&nx>1)nx--
+  else if(nz>1)nz--
+  else if(ny>2)ny--
+  else break
+ }
  const cellsN=nx*ny*nz
  if(cellsN<2)return null
  const sx=Wx/nx,sy=Wy/ny,sz=Wz/nz
@@ -703,7 +747,7 @@ function spawnBuildingFractureFX(rec,blocks,impactPos){
   if(H>16)fx.explode(new V(a.x,Math.min(rec.wy1-.5,a.y+H*.72),a.z),'blockDust',null,1)
  }
  // 立面崩落碎砖（重力 + 地面弹跳）
- const n=Math.min(20,8+Math.round(H/4))
+ const n=Math.min(26,8+Math.round(H/3))
  for(let i=0;i<n;i++){
   const ang=Math.random()*Math.PI*2,r=.45+Math.random()*.5
   const px=cx+Math.cos(ang)*rec.hitR*r,pz=cz+Math.sin(ang)*rec.hitR*r
@@ -725,7 +769,7 @@ function updateBlockCollapse(d,dt){
   if(!b.started){
    b.started=true
    const H=Math.max(2,rec.wy1-rec.wy0)
-   if(fx&&fx.available&&((b.iy%2===0)||b.cy>rec.wy0+H*.7))fx.explode(b.mesh.position,'blockDust',null,1)
+   if(fx&&fx.available&&((b.iy%2===0)||b.cy>rec.wy0+H*.7))fx.explode(b.mesh.position,'blockDust',null,.65)
   }
   const u=clamp(lt/b.dur,0,1),ease=u*u
   b.mesh.position.set(b.px+b.driftX*ease*b.drift,b.py-ease*b.dropDist,b.pz+b.driftZ*ease*b.drift)
@@ -735,7 +779,14 @@ function updateBlockCollapse(d,dt){
    const lx=b.px+b.driftX*b.drift,lz=b.pz+b.driftZ*b.drift,ly=Math.max(b.floorY,b.py-b.dropDist)+.35
    b.done=true
    disposeBlockMesh(b)
-   if(fx&&fx.available)fx.explode(new V(lx,ly,lz),'blockLand',null,1)
+   if(fx&&fx.available)fx.explode(new V(lx,ly,lz),'blockLand',null,.72)
+   // 每块落地再崩出 2 粒碎砖，地面细碎颗粒更明显。
+   for(let i=0;i<2;i++){
+    const ang=Math.random()*Math.PI*2,sp=2+Math.random()*3.5,s=.08+Math.random()*.1
+    const pos=new V(lx+Math.cos(ang)*.5,ly+.1,lz+Math.sin(ang)*.5)
+    const e=addParticle(chipGeo,chipMats[(b.iy+i)%3],pos,s,new V(Math.cos(ang)*sp,1.8+Math.random()*2.6,Math.sin(ang)*sp),1+Math.random()*.5,0,-22,'chip',null)
+    if(e){e.spinX=(Math.random()-.5)*14;e.spinZ=(Math.random()-.5)*14;e.floorY=ly-.15}
+   }
    continue
   }
   allDone=false
@@ -786,8 +837,8 @@ function startDestroy(rec,impactPos){
      const gxb=height(b.cx,b.cz)
      const floorY=gxb>-60?gxb:a.y-2
      b.axisV=new V(Math.sin(ang),0,-Math.cos(ang)).normalize()
-     b.delay=clamp((1-relY)*.22+(1-dImp)*.24+Math.random()*.045,0,.42)
-     b.dur=.62+Math.random()*.16
+     b.delay=clamp((1-relY)*.20+(1-dImp)*.24+Math.random()*.06,0,.5)
+     b.dur=.58+Math.random()*.15
      b.dropDist=Math.max(1.2,b.py-floorY+Math.min(2.2,b.h*.35))
      b.tiltMax=.32+Math.random()*.75
      b.drift=(.5+Math.random()*1.3)*(.6+Math.min(1,rec.hitR/12)*.6)
@@ -816,7 +867,7 @@ function startDestroy(rec,impactPos){
   const a=rec.a
   if(a.dormant||a.virtual||a.gone||a.fall||rec.destroying||rec.destroyed)return false
   remember(a)
-  rec.hp-=damage
+  rec.hp=Math.max(0,rec.hp-damage)
   state.lastHitAt=performance.now()
   if(rec.hp>0){
    // Non-lethal building hit: short physical shudder of the mesh (and synced zone model).
@@ -856,9 +907,10 @@ function startDestroy(rec,impactPos){
      destruction.splice(i,1)
      const landX=a.mesh?a.mesh.position.x:a.x,landZ=a.mesh?a.mesh.position.z:a.z
      finishDestroy(d.rec,true)
-     if(fx&&fx.available&&(d.rec.id%2===0)){
-      const gy=height(landX,landZ)
-      fx.explode(new V(landX,(gy>-60?gy:a.y-d.groundDrop)+.3,landZ),'crush',null,.35)
+     if(fx&&fx.available){
+      const gy=height(landX,landZ),ly=(gy>-60?gy:a.y-d.groundDrop)+.3
+      if(d.rec.id%2===0)fx.explode(new V(landX,ly,landZ),'crush',null,.35)
+      else fx.explode(new V(landX,ly,landZ),'blockDust',null,.4)
      }
      onDirty?.()
     }
@@ -1731,6 +1783,12 @@ function startDestroy(rec,impactPos){
    if(group.mergedMesh&&group.mergedIndex&&group.mergedOrigIdx){
     group.mergedIndex.set(group.mergedOrigIdx)
     group.mergedMesh.geometry.index.needsUpdate=true
+    // 同步还原合并网格的烟熏顶点色（初始颜色与各子块 origCol 一致）。
+    const mg=group.mergedMesh.geometry,mAttr=mg.attributes.color
+    if(mAttr)for(const rec of group.chunks){
+     if(rec.origCol&&rec.mVStart!==undefined&&rec.mVStart*3+rec.origCol.length<=mAttr.array.length)mAttr.array.set(rec.origCol,rec.mVStart*3)
+    }
+    if(mAttr)mAttr.needsUpdate=true
     group.mergedDirty=false
    }
    syncGroupMeshVisibility(group)
@@ -1844,9 +1902,11 @@ function startDestroy(rec,impactPos){
    }
   }
   const mesh=isTank?makeShellMesh():makeMissileMesh()
+  // 连击 ≥3 触发装填加速（每层再快 7%，最长缩短 38%），鼓励连续输出。
+  const reloadScale=state.combo>=3?clamp(1-(state.combo-2)*.07,.62,1):1
   if(isTank){
-   state.cooldown=TANK_CD;state.recoil=.17
-  }else state.cooldown=PLANE_CD
+   state.cooldown=TANK_CD*reloadScale;state.recoil=.17
+  }else state.cooldown=PLANE_CD*reloadScale
   mesh.quaternion.setFromUnitVectors(NEG_Z,dir)
   mesh.position.copy(muzzle)
   mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=false}})
@@ -1932,6 +1992,10 @@ function startDestroy(rec,impactPos){
     if(!attr)continue
     const arr=attr.array,orig=rec.origCol,pos=a.mesh.geometry.attributes.position.array
     const mpos=a.mesh.position
+    // 静态显示用的是合并网格，烟熏/焦黑必须同步写入合并网格的顶点色才看得见。
+    const mg=rec.group&&rec.group.mergedMesh?rec.group.mergedMesh.geometry:null
+    const mAttr=mg&&mg.attributes.color&&rec.mVStart!==undefined&&(!rec.mVCount||rec.mVCount*3>=orig.length)?mg.attributes.color:null
+    const marr=mAttr?mAttr.array:null,mbase=(rec.mVStart||0)*3
     for(let v=0;v<pos.length;v+=3){
      const vx=pos[v]+mpos.x-point.x,vy=pos[v+1]+mpos.y-point.y,vz=pos[v+2]+mpos.z-point.z
      const vd=Math.sqrt(vx*vx+vy*vy+vz*vz)
@@ -1941,8 +2005,15 @@ function startDestroy(rec,impactPos){
      if(r0<arr[v])arr[v]=r0
      if(g0<arr[v+1])arr[v+1]=g0
      if(b0<arr[v+2])arr[v+2]=b0
+     if(marr){
+      const mv=mbase+v
+      if(r0<marr[mv])marr[mv]=r0
+      if(g0<marr[mv+1])marr[mv+1]=g0
+      if(b0<marr[mv+2])marr[mv+2]=b0
+     }
     }
     attr.needsUpdate=true
+    if(mAttr)mAttr.needsUpdate=true
    }
   }
  }
@@ -1972,11 +2043,11 @@ function startDestroy(rec,impactPos){
    wallContactFX(point,nrm,hitRec,true,p.isMissile?'missile':'wallHit',p.isMissile?1.3:1.05,true)
    charMasonryNear(point,p.isMissile?8.0:6.2)
   }else if(hitRec){
-   blast(point,p.blastScale,p.isMissile?'missile':'shell',p.dir,null,nrm)
-   wallContactFX(point,nrm,null,false,null,.5,false)
+   blast(point,p.blastScale,p.isMissile?'missile_ground':'shell',p.dir,null,nrm)
+   spallDebris(point,nrm,8)
   }else{
-   blast(point,p.blastScale,p.isMissile?'missile':'shell',p.dir,null,nrm)
-   wallContactFX(point,new V(0,1,0),null,false,null,.4,false)
+   blast(point,p.blastScale,p.isMissile?'missile_ground':'shell',p.dir,null,nrm)
+   spallDebris(point,new V(0,1,0),5)
   }
   if(hitRec){
    // Directly struck masonry chunk always breaks through its full thickness.
@@ -2158,6 +2229,7 @@ function startDestroy(rec,impactPos){
     // Moving traffic never enters targetRecords: blast it out on the spot.
     hit.gone=true;hit.fall=false;hit.pace=0
     blast(pos,bus?1.45:1.2,'vehicle',forwardVector())
+    state.crushedTraffic++;awardKill(bus?100:60)
     onDirty?.()
    }else return false
    return true
@@ -2301,6 +2373,11 @@ function startDestroy(rec,impactPos){
  function syncDestroyed(){
   for(const rec of destroyedSet)if(!rec.a.gone)destroyedSet.delete(rec)
   state.destroyed=destroyedSet.size
+  if(state.destroyed>=state.nextMilestone){
+   const hitM=state.nextMilestone
+   state.nextMilestone=(Math.floor(state.destroyed/10)+1)*10
+   notify?.('战场播报 · 已毁 '+state.destroyed+' 处 · 战果 '+state.score+' 分')
+  }
  }
 
  // Plain-text hint at bottom-right nav, driven entirely by live player state.
@@ -2326,32 +2403,37 @@ function startDestroy(rec,impactPos){
     }
     state.nearCount=n
    }
+   const comboTag=(state.combo>1?'连击 ×'+state.combo+' · ':'')+(state.lastGain>0?'+'+state.lastGain+' 分 · ':'')
+   const scoreTag=state.score>0?' · 战果 '+state.score+' 分':''
    let line1
    if(now-state.lastDestroyAt<2600){
-    line1='刚摧毁目标！本场已毁 '+state.destroyed+' 处'+(touchDevice?'':' · 按 X 可恢复')
+    line1='刚摧毁目标！'+comboTag+'本场已毁 '+state.destroyed+' 处'+(touchDevice?'':' · 按 X 可恢复')
    }else if(now-state.lastHitAt<1100&&state.cooldown>0){
     line1='炮弹命中 · 装填下一发…'
    }else if(Math.abs(state.speed)>1.5){
-    line1=(state.speed<0?'倒车中':'坦克行进中')+' · 车速 '+kmh+' km/h · 已毁 '+state.destroyed+' 处'
+    line1=(state.speed<0?'倒车中':'坦克行进中')+' · 车速 '+kmh+' km/h · 已毁 '+state.destroyed+' 处'+scoreTag
    }else if(state.cooldown>0){
-    line1='主炮装填中… · 已毁 '+state.destroyed+' 处'
+    line1='主炮装填中… · 已毁 '+state.destroyed+' 处'+scoreTag
    }else if(state.nearCount>0){
-    line1='附近 '+state.nearCount+' 个可破坏目标'+(state.destroyed>0?' · 已毁 '+state.destroyed+' 处':' · 主炮就绪')
+    line1='附近 '+state.nearCount+' 个可破坏目标'+(state.destroyed>0?' · 已毁 '+state.destroyed+' 处'+scoreTag:' · 主炮就绪')
    }else{
-    line1=state.destroyed>0?'坦克待命 · 已毁 '+state.destroyed+' 处':'坦克待命 · 尚未摧毁目标'
+    line1=state.destroyed>0?'坦克待命 · 已毁 '+state.destroyed+' 处'+scoreTag:'坦克待命 · 尚未摧毁目标'
    }
+   const comboHold=state.combo>1&&now-state.comboAt<COMBO_WINDOW&&now-state.lastDestroyAt>=2600?' · 连击 ×'+state.combo+(state.combo>=3?' 装填加速':'')+' 剩 '+Math.ceil((COMBO_WINDOW-(now-state.comboAt))/1000)+'s':''
    const line2=touchDevice
     ?'方向圆盘移动 · 按住「开火」 · 点左下「战斗」图标换机/退出'
     :'W/S 前进倒车 · A/D 转向 · 空格开炮 · N 换战机 · X 恢复 · B 退出'
-   return line1+'\n'+line2
+   return line1+comboHold+'\n'+line2
   }
   // Plane
   const alt=Math.max(0,Math.round(t.y-height(t.x,t.z)))
   const lock=currentLock()
   const lockAlive=lock&&!lock.a.gone&&!lock.destroying&&!lock.destroyed
+  const comboTag=(state.combo>1?'连击 ×'+state.combo+' · ':'')+(state.lastGain>0?'+'+state.lastGain+' 分 · ':'')
+  const scoreTag=state.score>0?' · 战果 '+state.score+' 分':''
   let line1
   if(now-state.lastDestroyAt<2600){
-   line1='命中摧毁！本场已毁 '+state.destroyed+' 处'+(touchDevice?'':' · 按 X 恢复')
+   line1='命中摧毁！'+comboTag+'本场已毁 '+state.destroyed+' 处'+(touchDevice?'':' · 按 X 恢复')
   }else if(state.atFloor){
    line1='已达最低安全高度 · 离地 '+alt+' m · '+(touchDevice?'可安全巡航':'按 Q 爬升')
   }else if(state.atCeil){
@@ -2367,12 +2449,13 @@ function startDestroy(rec,impactPos){
   }else if(state.cooldown>0&&now-state.lastFireAt<1200){
    line1=(state.lastFireLock?'追踪导弹已发射':'导弹已发射（前方无锁定目标）')+' · 时速 '+kmh+' km/h'
   }else{
-   line1='战机巡航 · 时速 '+kmh+' km/h · 离地 '+alt+' m'+(state.destroyed>0?' · 已毁 '+state.destroyed+' 处':'')
+   line1='战机巡航 · 时速 '+kmh+' km/h · 离地 '+alt+' m'+(state.destroyed>0?' · 已毁 '+state.destroyed+' 处'+scoreTag:'')
   }
+  const comboHold=state.combo>1&&now-state.comboAt<COMBO_WINDOW&&now-state.lastDestroyAt>=2600?' · 连击 ×'+state.combo+(state.combo>=3?' 装填加速':'')+' 剩 '+Math.ceil((COMBO_WINDOW-(now-state.comboAt))/1000)+'s':''
   const line2=touchDevice
    ?'方向圆盘操控 · 点「开火」 · 点左下「战斗」图标换机/退出'
    :'W/S 加减速 · A/D 转向 · Q升 E降 · 空格导弹 · N坦克 · B退出'
-  return line1+'\n'+line2
+  return line1+comboHold+'\n'+line2
  }
 
  function updateUI(){
@@ -2508,6 +2591,9 @@ function startDestroy(rec,impactPos){
   restoreSlicedGroups()
   state.destroyed=0;state.lockRec=null;state.lockAt=0
   state.lastDestroyAt=state.lastHitAt=-1e9
+  // 新一场战斗：清零战果、连击与装填冷却（X 恢复后可以立刻开炮）。
+  state.score=0;state.combo=0;state.comboMax=0;state.comboAt=-1e9;state.lastGain=0
+  state.nextMilestone=10;state.crushedTraffic=0;state.cooldown=0;state.recoil=0
   for(const e of effects){removeEffect(e)}
   effects.length=0
   for(const f of flashLights){f.age=f.dur;f.light.intensity=0}
@@ -2701,6 +2787,7 @@ function startDestroy(rec,impactPos){
   const active=state.active
   if(active){
    state.cooldown=Math.max(0,state.cooldown-dt)
+   if(state.combo>0&&nowP-state.comboAt>COMBO_WINDOW)state.combo=0
    if(keys[' ']||padKeys[' '])fire()
   }
   let res={moving:false,speed:0}
@@ -2837,6 +2924,8 @@ function startDestroy(rec,impactPos){
    projectileTargets:projectiles.map(p=>p.target?p.target.id:null),
    projectilePos:projectiles.map(p=>p.mesh.position.toArray()),
    destroyedCount:state.destroyed,touchedCount:touched.size,destroyingCount:destruction.length,
+   score:state.score,combo:state.combo,comboMax:state.comboMax,lastGain:state.lastGain,
+   nextMilestone:state.nextMilestone,crushedTraffic:state.crushedTraffic,cooldown:state.cooldown,
    targetsTotal:targetList.length,
    targetsBreakdown:{building:buildingTargets,architecture:architectureTargets,fence:fenceTargets,prop:propTargets,total:targetList.length},
    viewVisible:state.viewVisible,hint:ui.tip?ui.tip.textContent:'',

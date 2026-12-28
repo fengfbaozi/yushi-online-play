@@ -377,6 +377,11 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
                   wall_target["tankPos"] + [wall_target["heading"]])
     s0 = page.evaluate("() => Yushi.combat.inspect().wallHitFx")
     one_shot = page.evaluate("""([x,y,z,s0]) => {
+      const gd0 = Yushi.combat.fineGroupsDetail(74)[0], gid = gd0.id;
+      let merged = null;
+      Yushi.combatDebug().scene.traverse(o => { if (o.isMesh && o.userData.mergedStatic && o.userData.groupId === gid) merged = o; });
+      const colSum = () => { if (!merged) return 0; const arr = merged.geometry.attributes.color.array; let s = 0; for (let i = 0; i < arr.length; i++) s += arr[i]; return s; };
+      const mergedColorBefore = colSum();
       const ok = Yushi.combat.debugFireAt(x,y,z);
       let hitTick = -1;
       for (let i = 0; i < 90; i++) {
@@ -384,6 +389,7 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
         if (Yushi.combat.inspect().wallHitFx > s0) { hitTick = i; break; }
       }
       for (let k = 0; k < 12; k++) Yushi.combat.update(1/60, {});
+      const mergedColorAfter = colSum();
       window.__combatFreezeFrame = true;
       const ins = Yushi.combat.inspect();
       const g = Yushi.combat.fineGroupsDetail(74)[0];
@@ -397,7 +403,7 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
         ok, hitTick, goneOrDest: g.chunks.filter(c=>c.gone||c.destroying).length, groupTotal: g.chunks.length,
         crackedAlive, removedTris: g.removedTris,
         scorchSpawned: ins.scorchSpawned, wallChipsSpawned: ins.wallChipsSpawned,
-        wallHitFx: ins.wallHitFx, visibleDecals, fx: Yushi.combat.fxStats(),
+        wallHitFx: ins.wallHitFx, visibleDecals, mergedColorBefore, mergedColorAfter, fx: Yushi.combat.fxStats(),
       };
     }""", [wall_target["x"], wall_target["y"], wall_target["z"], s0])
     if full and out_dir is not None:
@@ -408,12 +414,25 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
     assert one_shot["scorchSpawned"] >= 1 and one_shot["wallChipsSpawned"] >= 10 and one_shot["visibleDecals"] >= 1 and one_shot["fx"].get("active", 0) > 0, (
         f"[{tag}] 墙面接触面特效缺失（焦痕/飞砖/粒子爆炸）: {one_shot}"
     )
+    assert one_shot["mergedColorBefore"] > 0 and one_shot["mergedColorAfter"] < one_shot["mergedColorBefore"], (
+        f"[{tag}] 爆点附近砖墙烟熏未写入静态合并网格顶点色（静止墙面看不到焦黑）: {one_shot['mergedColorBefore']} -> {one_shot['mergedColorAfter']}"
+    )
     assert 1 <= one_shot["goneOrDest"] <= 32 and one_shot["goneOrDest"] <= one_shot["groupTotal"] * 0.12 and one_shot["crackedAlive"] >= 2 and one_shot["removedTris"] > 0, (
         f"[{tag}] 单发未形成局部破洞或周边墙未震裂（疑似整片蒸发）: {one_shot}"
     )
 
     # 4. 打校门柱子 -> 断柱上方连锁塌落，局部、无悬浮、不污染整栋摧毁计数
     page.evaluate("() => Yushi.combat.reset(false)")
+    restored_color = page.evaluate("""() => {
+      const gd = Yushi.combat.fineGroupsDetail(74)[0];
+      let merged = null;
+      Yushi.combatDebug().scene.traverse(o => { if (o.isMesh && o.userData.mergedStatic && o.userData.groupId === gd.id) merged = o; });
+      if (!merged) return 0;
+      const arr = merged.geometry.attributes.color.array; let s = 0; for (let i = 0; i < arr.length; i++) s += arr[i]; return s;
+    }""")
+    assert abs(restored_color - one_shot["mergedColorBefore"]) < 1e-3, (
+        f"[{tag}] X 恢复后静态合并网格烟熏顶点色未还原: {restored_color} vs {one_shot['mergedColorBefore']}"
+    )
     step_idle(page, 10)
     gate_plan = page.evaluate("""() => {
       const g = Yushi.combat.fineGroupsDetail(74)[0], cs = g.chunks;
@@ -871,11 +890,15 @@ def verify_traffic_and_crush(page, tag="desktop"):
           if (movedTo > 22) break;
         }
         tries.push({kind: c.kind, goneAt, movedTo: +movedTo.toFixed(1)});
-        if (goneAt >= 0 && movedTo > 12) return {ok: true, tries};
+        if (goneAt >= 0 && movedTo > 12) return {ok: true, tries, ins: Yushi.combat.inspect()};
       }
       return {ok: false, tries};
     }""")
     assert crash["ok"], f"[{tag}] 坦克撞移动车辆后未能碾压/继续前进: {crash}"
+    cri = crash.get("ins") or {}
+    assert cri.get("crushedTraffic", 0) >= 1 and cri.get("score", 0) > 0 and cri.get("combo", 0) >= 1, (
+        f"[{tag}] 坦克碾压移动车辆未计入战果/连击: crushedTraffic={cri.get('crushedTraffic')} score={cri.get('score')} combo={cri.get('combo')}"
+    )
     # 复位到函数进入前的坦克位置/朝向，避免污染后续套件
     rest = page.evaluate("""([x, z, h]) => {
       Yushi.combat.reset(false);
@@ -989,7 +1012,7 @@ def verify_building_fracture(page, tag="desktop"):
     )
     assert ins1["fx"]["available"] is True and ins1["fx"]["active"] > 0, f"[{tag}] 命中后 game-vfx 粒子未激活: {ins1['fx']}"
 
-    # 2) 第二发（致死）：立即进入分块解体（独立刚体块 ≤ 12，原网格隐藏），随后在有限时间内全部落地并彻底消失
+    # 2) 第二发（致死）：立即进入分块解体（独立刚体块 ≤ 24，原网格隐藏），随后在有限时间内全部落地并彻底消失
     imp2 = fire_at_point(picked["point"])
     assert imp2 and imp2["recId"] == tid, f"[{tag}] 第二发未命中建筑 {tid}: {imp2}"
     death = page.evaluate("""([id]) => {
@@ -1007,7 +1030,7 @@ def verify_building_fracture(page, tag="desktop"):
     }""", [tid])
     assert death is not None and death["destroying"] is True and death["destroyed"] is False, f"[{tag}] 致死命中后未进入分块解体: {death}"
     spawned_count = death["spawned"] - ins0["buildingBlocksSpawned"]
-    assert 2 <= spawned_count <= 12, f"[{tag}] 普通建筑分块数量异常（应 2~12 块，控制性能）: {spawned_count}"
+    assert 8 <= spawned_count <= 24, f"[{tag}] 普通建筑分块数量异常（更细的楼层/开间分块应 8~24 块，且封顶 24 控制性能）: {spawned_count}"
     assert death["alive"] >= 2 and death["active"] == 1, f"[{tag}] 分块解体未激活刚体块: {death}"
     assert death["uGone"] is True and death["meshVisible"] is False, f"[{tag}] 分块解体开始时原整栋网格未隐藏: {death}"
     assert death["hp"] <= 0, f"[{tag}] 进入解体时 hp 应 ≤ 0: {death['hp']}"
@@ -1046,8 +1069,29 @@ def verify_building_fracture(page, tag="desktop"):
     assert trace["peakDraw"] <= 22, f"[{tag}] 塌落期间 drawCalls 峰値过高: {trace['peakDraw']}"
     assert not trace.get("slowTick"), f"[{tag}] 塌落期间出现 {trace['slowTick']} 个 >40ms 的 update 卡顿 tick"
 
-    # 3) X / reset 恢复：原建筑完整复原，无残留刚体块
-    page.evaluate("() => { Yushi.combat.reset(false); Yushi.combat.update(1/60, {}); }")
+    # 2.5) 玩法：摧毁计分 + 连击 + 右下角战果提示
+    kill_ins = page.evaluate("() => { Yushi.combat.update(1/60, {}); return Yushi.combat.inspect(); }")
+    assert kill_ins["score"] > 0 and kill_ins["lastGain"] > 0 and kill_ins["combo"] >= 1 and kill_ins["comboMax"] == kill_ins["combo"], (
+        f"[{tag}] 摧毁目标后战果/连击未累计: score={kill_ins['score']} gain={kill_ins['lastGain']} combo={kill_ins['combo']} max={kill_ins['comboMax']}"
+    )
+    assert kill_ins["hint"] and "刚摧毁" in kill_ins["hint"] and " 分" in kill_ins["hint"] and "已毁 " in kill_ins["hint"], (
+        f"[{tag}] 摧毁后右下角提示未显示得分/连击: {kill_ins['hint']!r}"
+    )
+
+    # 3) X / reset 恢复：原建筑完整复原，无残留刚体块，战果/连击/冷却全部清零
+    reset_res = page.evaluate("""([x, y, z]) => {
+      const pt = [x, y + 80, z];
+      if (Yushi.combat.inspect().cooldown <= 0) Yushi.combat.debugFireAt(pt[0], pt[1], pt[2]);
+      const cdBefore = Yushi.combat.inspect().cooldown;
+      Yushi.combat.reset(false); Yushi.combat.update(1/60, {});
+      const ins = Yushi.combat.inspect();
+      return {cdBefore, cooldown: ins.cooldown, score: ins.score, combo: ins.combo, comboMax: ins.comboMax, lastGain: ins.lastGain, hint: ins.hint};
+    }""", picked["point"])
+    assert reset_res["cdBefore"] > 0, f"[{tag}] 开火后冷却未生效: {reset_res}"
+    assert reset_res["cooldown"] == 0, f"[{tag}] X 恢复后主炮冷却未清零（仍无法立即开炮）: {reset_res}"
+    assert reset_res["score"] == 0 and reset_res["combo"] == 0 and reset_res["comboMax"] == 0 and reset_res["lastGain"] == 0, (
+        f"[{tag}] X 恢复后战果/连击未清零: {reset_res}"
+    )
     after = page.evaluate("(id) => Yushi.combat.recordById(id)", tid)
     ins_after = page.evaluate("() => Yushi.combat.inspect()")
     assert after["hp"] == before["hp"] and after["destroying"] is False and after["destroyed"] is False, f"[{tag}] 恢复后血量/状态异常: {after}"
