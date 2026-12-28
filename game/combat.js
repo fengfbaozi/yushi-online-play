@@ -91,7 +91,7 @@ function combatSystem({
   cooldown:0,destroyed:0,shotsFired:0,loading:false,
   lastFireAt:-1e9,lastHitAt:-1e9,lastDestroyAt:-1e9,lastFireLock:false,
   nearCount:0,nearAt:0,lockRec:null,lockAt:0,viewVisible:true,
-  wallHitFx:0,scorchSpawned:0,wallChipsSpawned:0,chunksCollapsed:0
+  wallHitFx:0,scorchSpawned:0,craterSpawned:0,wallChipsSpawned:0,chunksCollapsed:0
  }
  const projectiles=[],effects=[],destruction=[],shaking=[]
  const destroyedSet=new Set(),touched=new Map()
@@ -227,7 +227,7 @@ function combatSystem({
   if(effects.length>430)return null
   const m=new T.Mesh(geo,mat)
   m.castShadow=false;m.receiveShadow=false
-  if(kind==='scorch'||kind==='chip'||kind==='wdust')m.userData.noReflection=true
+  if(kind==='scorch'||kind==='crater'||kind==='chip'||kind==='wdust')m.userData.noReflection=true
   if(kind==='scorch')m.userData.scorchDecal=true
   let localPos=pos.clone(),localScale=scale,localDir=null
   const target=parent||scene
@@ -269,6 +269,73 @@ function combatSystem({
   return dec
  }
 
+ // 弹着破口贴花：不规则黑洞 + 尘土白边 + 放射裂纹，给每一发命中墙面都留下清晰的局部破损痕迹。
+ let craterMat=null
+ function getCraterMat(){
+  if(craterMat)return craterMat
+  const cv=document.createElement('canvas');cv.width=cv.height=128
+  const ctx=cv.getContext('2d')
+  // 外圈震碎的浅色粉尘晕
+  let rg=ctx.createRadialGradient(64,64,10,64,64,62)
+  rg.addColorStop(0,'rgba(186,176,160,0.30)');rg.addColorStop(.45,'rgba(188,178,162,0.26)');rg.addColorStop(.72,'rgba(168,158,144,0.12)');rg.addColorStop(1,'rgba(168,158,144,0)')
+  ctx.fillStyle=rg;ctx.beginPath();ctx.arc(64,64,62,0,Math.PI*2);ctx.fill()
+  // 不规则锯齿弹孔
+  const spikes=13,pts=[]
+  for(let i=0;i<spikes;i++){
+   const a0=i/spikes*Math.PI*2,a1=(i+.5)/spikes*Math.PI*2
+   pts.push([64+Math.cos(a0)*(20+Math.random()*7),64+Math.sin(a0)*(20+Math.random()*7)])
+   pts.push([64+Math.cos(a1)*(11+Math.random()*7),64+Math.sin(a1)*(11+Math.random()*7)])
+  }
+  ctx.fillStyle='rgba(16,12,10,0.97)';ctx.beginPath()
+  pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fill()
+  rg=ctx.createRadialGradient(64,64,2,64,64,22)
+  rg.addColorStop(0,'rgba(5,4,3,1)');rg.addColorStop(.55,'rgba(26,19,14,0.95)');rg.addColorStop(1,'rgba(52,40,30,0)')
+  ctx.fillStyle=rg;ctx.beginPath();ctx.arc(64,64,22,0,Math.PI*2);ctx.fill()
+  // 放射状裂纹
+  for(let i=0;i<11;i++){
+   const a0=i/11*Math.PI*2+Math.random()*.45
+   let r=15+Math.random()*6,a=a0
+   const seg=3+Math.floor(Math.random()*3)
+   ctx.strokeStyle='rgba(15,11,9,'+(0.55+Math.random()*.32).toFixed(2)+')'
+   ctx.lineWidth=1.1+Math.random()*1.3
+   ctx.beginPath();ctx.moveTo(64+Math.cos(a)*r,64+Math.sin(a)*r)
+   for(let s=0;s<seg;s++){
+    a+=(Math.random()-.5)*.36;r=Math.min(60,r+6+Math.random()*9)
+    ctx.lineTo(64+Math.cos(a)*r,64+Math.sin(a)*r)
+   }
+   ctx.stroke()
+  }
+  // 四散的小碎屑斑点
+  for(let i=0;i<14;i++){
+   const a=Math.random()*Math.PI*2,r=22+Math.random()*34,s=1.4+Math.random()*2.2
+   ctx.fillStyle='rgba(24,18,14,'+(0.25+Math.random()*.35).toFixed(2)+')'
+   ctx.beginPath();ctx.arc(64+Math.cos(a)*r,64+Math.sin(a)*r,s,0,Math.PI*2);ctx.fill()
+  }
+  const tex=new T.CanvasTexture(cv)
+  craterMat=new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5})
+  return craterMat
+ }
+ function addCraterDecal(worldPoint,n,attachMesh,size,dur=45,chunkRec=null){
+  let craters=0,oldest=null
+  for(const e of effects)if(e.kind==='crater'){craters++;if(!oldest||e.age>oldest.age)oldest=e}
+  if(craters>=80&&oldest){removeEffect(oldest);const ix=effects.indexOf(oldest);if(ix>=0)effects.splice(ix,1)}
+  const host=attachMesh&&attachMesh.visible?attachMesh:null
+  if(!scorchGeo)getScorchMat()
+  const dec=addParticle(scorchGeo,getCraterMat(),worldPoint.clone().addScaledVector(n,.075),size,null,dur,0,0,'crater',host)
+  if(dec){
+   let ln=n.clone()
+   if(host){
+    const q=host.getWorldQuaternion(new T.Quaternion()).invert()
+    ln.applyQuaternion(q).normalize()
+   }
+   dec.mesh.quaternion.setFromUnitVectors(new V(0,0,1),ln)
+   dec.mesh.rotateZ(Math.random()*Math.PI*2)
+   if(chunkRec)dec.chunkRec=chunkRec
+   state.craterSpawned++
+  }
+  return dec
+ }
+
  function wallContactFX(point,normal,rec,strong=true,blastKind=null,blastPower=null,emitBlast=true){
   const n=normal&&normal.lengthSq()>1e-6?normal.clone().normalize():new V(0,1,0)
   // Decal is parented to the struck mesh (chunk or building block) BEFORE damage is applied,
@@ -277,9 +344,10 @@ function combatSystem({
   const attachMesh=chunkOnMerged?rec.group.mergedMesh:((rec&&rec.a&&rec.a.mesh)?rec.a.mesh:null)
   const size=(strong?2.7:1.65)+Math.random()*.7
   addScorchDecal(point,n,attachMesh,size,45,chunkOnMerged?rec:null)
+  addCraterDecal(point,n,attachMesh,size*(strong?.58:.46),45,chunkOnMerged?rec:null)
   state.wallHitFx++
   // Flying masonry chips bursting out along surface normal (bounce on ground).
-  const chips=strong?14:5
+  const chips=strong?16:6
   for(let i=0;i<chips;i++){
    const vel=n.clone().multiplyScalar(5+Math.random()*10)
    vel.x+=(Math.random()-.5)*8;vel.y+=2+Math.random()*5;vel.z+=(Math.random()-.5)*8
@@ -288,6 +356,18 @@ function combatSystem({
    const gy=height(pos.x,pos.z)
    const e=addParticle(chipGeo,chipMats[i%3],pos,s,vel,1.2+Math.random()*.6,0,-22,'chip',null)
    if(e){e.spinX=(Math.random()-.5)*16;e.spinZ=(Math.random()-.5)*16;e.floorY=(gy>-60?gy:pos.y-10)+s*.8;state.wallChipsSpawned++}
+  }
+  // 重型炮弹：额外崩出几块较大的墙皮/砖块，飞溅层次更明显。
+  if(strong){
+   for(let i=0;i<3;i++){
+    const vel=n.clone().multiplyScalar(3+Math.random()*5)
+    vel.x+=(Math.random()-.5)*5;vel.y+=1.5+Math.random()*3.2;vel.z+=(Math.random()-.5)*5
+    const s=.3+Math.random()*.22
+    const pos=point.clone().addScaledVector(n,.32+Math.random()*.3)
+    const gy=height(pos.x,pos.z)
+    const e=addParticle(chipGeo,chipMats[(i+1)%3],pos,s,vel,1.5+Math.random()*.5,0,-22,'chip',null)
+    if(e){e.spinX=(Math.random()-.5)*9;e.spinZ=(Math.random()-.5)*9;e.floorY=(gy>-60?gy:pos.y-10)+s*.8;state.wallChipsSpawned++}
+   }
   }
     // Wall surface dust & smoke are supplied by game-vfx masonry presets (no opaque white cotton-ball spheres).
 if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit':'hit'),null,null,n)
@@ -338,7 +418,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
     }
     const tail=u>.78?(1-u)/.22:1
     e.mesh.scale.setScalar(Math.max(.001,e.scale*tail))
-   }else if(e.kind==='scorch'){
+   }else if(e.kind==='scorch'||e.kind==='crater'){
     if(e.chunkRec&&(e.chunkRec.destroying||e.chunkRec.destroyed||e.chunkRec.a.gone)){removeEffect(e);effects.splice(i,1);continue}
     const tail=u>.82?(1-u)/.18:1
     e.mesh.scale.setScalar(Math.max(.001,e.scale*tail))
@@ -485,11 +565,200 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   }
   onDirty?.()
  }
- function startDestroy(rec,impactPos){
+ // ---- 普通建筑分块解体 ----
+// 对非精细切片的建筑块（Architecture，涵盖全校 350+ 栋/段建筑）：在摧毁瞬间按楼层与平面格子
+// 把原网格的三角形分组为独立刚体块（共享原材质与顶点色，无需裁剪三角形，也不破坏原渲染几何），
+// 各块错峰倾斜、外倒、下坠、落地扬尘并最终退场，取代原先“整栋建筑像积木一样整体下沉”。
+const MAX_BUILDING_BLOCKS=12
+let buildingBlocksSpawned=0
+function disposeBlockMesh(b){
+ if(!b||!b.mesh)return
+ if(b.mesh.parent)b.mesh.parent.remove(b.mesh)
+ if(b.mesh.geometry)b.mesh.geometry.dispose()
+ b.mesh=null
+}
+function disposeBlockEntry(d){
+ if(!d||!d.blocks)return
+ for(const b of d.blocks)disposeBlockMesh(b)
+ d.blocks=null
+}
+function buildBuildingBlocks(rec){
+ const a=rec.a,mesh=a.mesh
+ if(!mesh||!mesh.geometry)return null
+ const g=mesh.geometry,posA=g.attributes&&g.attributes.position
+ if(!posA||!posA.count)return null
+ mesh.updateMatrixWorld()
+ const useIndex=!!g.index
+ const triCount=(useIndex?g.index.count:posA.count)/3
+ if(triCount<70)return null
+ const m=mesh.matrixWorld.elements
+ const nmat=new T.Matrix3().getNormalMatrix(mesh.matrixWorld),ne=nmat.elements
+ const nV=posA.count
+ const wp=new Float32Array(nV*3)
+ const normalA=g.attributes.normal
+ const wn=normalA?new Float32Array(nV*3):null
+ let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity
+ const plainPos=!posA.isInterleavedBufferAttribute&&posA.array,posArr=posA.array
+ const plainN=normalA&&!normalA.isInterleavedBufferAttribute&&normalA.array,nArrSrc=plainN?normalA.array:null
+ for(let i=0;i<nV;i++){
+  let lx,ly,lz
+  if(plainPos){const k=i*3;lx=posArr[k];ly=posArr[k+1];lz=posArr[k+2]}
+  else{lx=posA.getX(i);ly=posA.getY(i);lz=posA.getZ(i)}
+  const wx=m[0]*lx+m[4]*ly+m[8]*lz+m[12]
+  const wy=m[1]*lx+m[5]*ly+m[9]*lz+m[13]
+  const wz=m[2]*lx+m[6]*ly+m[10]*lz+m[14]
+  const k=i*3;wp[k]=wx;wp[k+1]=wy;wp[k+2]=wz
+  if(wx<x0)x0=wx;if(wx>x1)x1=wx;if(wy<y0)y0=wy;if(wy>y1)y1=wy;if(wz<z0)z0=wz;if(wz>z1)z1=wz
+  if(wn){
+   let nx,ny,nz
+   if(plainN){const nk=i*normalA.itemSize;nx=nArrSrc[nk];ny=nArrSrc[nk+1];nz=nArrSrc[nk+2]}
+   else{nx=normalA.getX(i);ny=normalA.getY(i);nz=normalA.getZ(i)}
+   const tx=ne[0]*nx+ne[3]*ny+ne[6]*nz,ty=ne[1]*nx+ne[4]*ny+ne[7]*nz,tz=ne[2]*nx+ne[5]*ny+ne[8]*nz
+   const tl=Math.hypot(tx,ty,tz)||1;wn[k]=tx/tl;wn[k+1]=ty/tl;wn[k+2]=tz/tl
+  }
+ }
+ const Wx=x1-x0,Wy=y1-y0,Wz=z1-z0
+ if(Wy<4.5||Wx<=.5||Wz<=.5)return null
+ let ny=clamp(Math.round(Wy/7.5),2,5),nx=Wx>13?2:1,nz=Wz>13?2:1
+ while(nx*ny*nz>MAX_BUILDING_BLOCKS){if(ny>2)ny--;else if(nx>1)nx--;else if(nz>1)nz--;else break}
+ const cellsN=nx*ny*nz
+ if(cellsN<2)return null
+ const sx=Wx/nx,sy=Wy/ny,sz=Wz/nz
+ const cellTris=new Array(cellsN)
+ const idxArr=useIndex?g.index.array:null
+ for(let t=0;t<triCount;t++){
+  const ia=useIndex?idxArr[t*3]:t*3,ib=useIndex?idxArr[t*3+1]:t*3+1,ic=useIndex?idxArr[t*3+2]:t*3+2
+  const ax=wp[ia*3],ay=wp[ia*3+1],az=wp[ia*3+2]
+  const bx=wp[ib*3],by=wp[ib*3+1],bz=wp[ib*3+2]
+  const cx=wp[ic*3],cy=wp[ic*3+1],cz=wp[ic*3+2]
+  const mx=(ax+bx+cx)/3,my=(ay+by+cy)/3,mz=(az+bz+cz)/3
+  const ix=clamp(Math.floor((mx-x0)/sx),0,nx-1)
+  const iy=clamp(Math.floor((my-y0)/sy),0,ny-1)
+  const iz=clamp(Math.floor((mz-z0)/sz),0,nz-1)
+  const ci=ix+nx*(iz+nz*iy)
+  let arr=cellTris[ci];if(!arr)arr=cellTris[ci]=[]
+  arr.push(ia,ib,ic)
+ }
+ const map=new Int32Array(nV);map.fill(-1)
+ const attrNames=[]
+ for(const k in g.attributes)if(k!=='position'&&k!=='normal'&&g.attributes[k]&&g.attributes[k].itemSize)attrNames.push(k)
+ const blocks=[]
+ for(let ci=0;ci<cellsN;ci++){
+  const tris=cellTris[ci]
+  if(!tris||tris.length<6)continue
+  const origList=[],newIdx=new Uint32Array(tris.length)
+  for(let i=0;i<tris.length;i++){
+   const oi=tris[i];let ni=map[oi]
+   if(ni<0){ni=origList.length;map[oi]=ni;origList.push(oi)}
+   newIdx[i]=ni
+  }
+  const nc=origList.length
+  let bx0=Infinity,bx1=-Infinity,by0=Infinity,by1=-Infinity,bz0=Infinity,bz1=-Infinity
+  for(let i=0;i<nc;i++){
+   const oi=origList[i]*3,wx=wp[oi],wy=wp[oi+1],wz=wp[oi+2]
+   if(wx<bx0)bx0=wx;if(wx>bx1)bx1=wx;if(wy<by0)by0=wy;if(wy>by1)by1=wy;if(wz<bz0)bz0=wz;if(wz>bz1)bz1=wz
+  }
+  const px=(bx0+bx1)*.5,py=(by0+by1)*.5,pz=(bz0+bz1)*.5
+  const bg=new T.BufferGeometry()
+  const pArr=new Float32Array(nc*3)
+  for(let i=0;i<nc;i++){const oi=origList[i]*3;pArr[i*3]=wp[oi]-px;pArr[i*3+1]=wp[oi+1]-py;pArr[i*3+2]=wp[oi+2]-pz}
+  bg.setAttribute('position',new T.BufferAttribute(pArr,3))
+  if(wn){
+   const nArr=new Float32Array(nc*3)
+   for(let i=0;i<nc;i++){const oi=origList[i]*3;nArr[i*3]=wn[oi];nArr[i*3+1]=wn[oi+1];nArr[i*3+2]=wn[oi+2]}
+   bg.setAttribute('normal',new T.BufferAttribute(nArr,3))
+  }
+  for(const name of attrNames){
+   const attr=g.attributes[name],n=attr.itemSize,src=attr.array
+   let out
+   if(src&&!attr.isInterleavedBufferAttribute){
+    const Ctor=src.constructor;out=new Ctor(nc*n)
+    for(let i=0;i<nc;i++){const so=origList[i]*n,oo=i*n;for(let c=0;c<n;c++)out[oo+c]=src[so+c]}
+   }else{
+    out=new Float32Array(nc*n)
+    for(let i=0;i<nc;i++){const oi=origList[i],oo=i*n;for(let c=0;c<n;c++)out[oo+c]=c===0?attr.getX(oi):c===1?attr.getY(oi):c===2?attr.getZ(oi):attr.getW(oi)}
+   }
+   bg.setAttribute(name,new T.BufferAttribute(out,n,attr.normalized))
+  }
+  bg.setIndex(new T.BufferAttribute(newIdx,1))
+  if(!wn)bg.computeVertexNormals()
+  bg.computeBoundingBox();bg.computeBoundingSphere()
+  const bm=new T.Mesh(bg,mesh.material)
+  bm.position.set(px,py,pz);bm.castShadow=false;bm.receiveShadow=false;bm.frustumCulled=false
+  bm.userData.noReflection=true;bm.userData.buildingBlock=true
+  scene.add(bm)
+  blocks.push({mesh:bm,px,py,pz,cx:px,cy:py,cz:pz,iy:Math.floor(ci/(nx*nz)),h:(by1-by0),done:false,started:false})
+  for(let i=0;i<origList.length;i++)map[origList[i]]=-1
+ }
+ if(blocks.length<2){for(const b of blocks)disposeBlockMesh(b);return null}
+ buildingBlocksSpawned+=blocks.length
+ return blocks
+}
+function spawnBuildingFractureFX(rec,blocks,impactPos){
+ const a=rec.a
+ const H=Math.max(2,rec.wy1-rec.wy0)
+ const cx=impactPos?impactPos.x:a.x,cy=impactPos?impactPos.y:Math.min(rec.wy1-.5,a.y+H*.55),cz=impactPos?impactPos.z:a.z
+ if(fx&&fx.available){
+  fx.explode(new V(cx,cy,cz),'blockDust',null,1)
+  if(H>16)fx.explode(new V(a.x,Math.min(rec.wy1-.5,a.y+H*.72),a.z),'blockDust',null,1)
+ }
+ // 立面崩落碎砖（重力 + 地面弹跳）
+ const n=Math.min(20,8+Math.round(H/4))
+ for(let i=0;i<n;i++){
+  const ang=Math.random()*Math.PI*2,r=.45+Math.random()*.5
+  const px=cx+Math.cos(ang)*rec.hitR*r,pz=cz+Math.sin(ang)*rec.hitR*r
+  const py=Math.min(rec.wy1-.3,Math.max(rec.wy0+.4,cy+(Math.random()-.5)*Math.min(12,H*.55)))
+  const vel=new V(Math.cos(ang)*(2.5+Math.random()*6.5),2+Math.random()*5,Math.sin(ang)*(2.5+Math.random()*6.5))
+  const s=.15+Math.random()*.27
+  const e=addParticle(chipGeo,chipMats[i%3],new V(px,py,pz),s,vel,1.5+Math.random()*.8,0,-22,'chip',null)
+  if(e){e.spinX=(Math.random()-.5)*14;e.spinZ=(Math.random()-.5)*14;const gy=height(px,pz);e.floorY=(gy>-60?gy:py-12)+s*.8}
+ }
+}
+function updateBlockCollapse(d,dt){
+ const rec=d.rec,a=rec.a
+ d.t+=dt
+ let allDone=true
+ for(const b of d.blocks){
+  if(b.done)continue
+  const lt=d.t-b.delay
+  if(lt<0){allDone=false;continue}
+  if(!b.started){
+   b.started=true
+   const H=Math.max(2,rec.wy1-rec.wy0)
+   if(fx&&fx.available&&((b.iy%2===0)||b.cy>rec.wy0+H*.7))fx.explode(b.mesh.position,'blockDust',null,1)
+  }
+  const u=clamp(lt/b.dur,0,1),ease=u*u
+  b.mesh.position.set(b.px+b.driftX*ease*b.drift,b.py-ease*b.dropDist,b.pz+b.driftZ*ease*b.drift)
+  b.mesh.quaternion.setFromAxisAngle(b.axisV,ease*b.tiltMax)
+  b.mesh.scale.setScalar(1-.1*ease)
+  if(u>=1){
+   const lx=b.px+b.driftX*b.drift,lz=b.pz+b.driftZ*b.drift,ly=Math.max(b.floorY,b.py-b.dropDist)+.35
+   b.done=true
+   disposeBlockMesh(b)
+   if(fx&&fx.available)fx.explode(new V(lx,ly,lz),'blockLand',null,1)
+   continue
+  }
+  allDone=false
+ }
+ if(!allDone)return
+ const p=new V(a.x,a.y+Math.min(4,targetHeight(a)*.4),a.z)
+ const ix=destruction.indexOf(d);if(ix>=0)destruction.splice(ix,1)
+ finishDestroy(rec,true)
+ if(fx&&fx.available){
+  // 楼体已经拆块落尽：只补几团落地扬尘（不再起明火闪光，避免塌完瞬间无端爆亮）。
+  const gy=Math.max(height(a.x,a.z),a.y-.2),H=Math.max(2,rec.wy1-rec.wy0)
+  fx.explode(new V(a.x,gy+.6,a.z),'blockLand',null,1)
+  fx.explode(new V(a.x,gy+1.3,a.z),'blockDust',null,1)
+  if(H>10)fx.explode(new V(a.x,gy+H*.26,a.z),'blockDust',null,1)
+ }else blast(p,1.45)
+ onDirty?.()
+}
+function startDestroy(rec,impactPos){
   if(rec.destroying||rec.destroyed)return
   if(rec.isChunk){startChunkFall(rec,0);return}
   state.lastDestroyAt=performance.now()
   const a=rec.a
+  remember(a)
   rec.destroying=true
   removeShaking(a)
   const fastVehicle=!a.mesh&&!a.parts&&!a.prop
@@ -500,6 +769,39 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    return
   }
   const isMesh=!!a.mesh,isProp=!a.mesh&&!a.parts
+  // 普通建筑（非精细切片）：分块解体塌落；校门、清源楼等已切片构件仍走精细碎块逻辑。
+  if(isMesh&&rec.building&&a.kind==='Architecture'&&!a.mesh.userData.gone&&!a.mesh.userData.combatChunks){
+   const blocks=buildBuildingBlocks(rec)
+   if(blocks){
+    const H=Math.max(2,rec.wy1-rec.wy0)
+    for(const b of blocks){
+     const relY=clamp((b.cy-rec.wy0)/H,0,1)
+     let dImp=.45
+     if(impactPos){
+      const dd=Math.hypot(b.cx-impactPos.x,(b.cy-impactPos.y)*.6,b.cz-impactPos.z)
+      dImp=clamp(1-dd/Math.max(6,rec.hitR*2.2),0,1)
+     }
+     const ox=b.cx-a.x,oz=b.cz-a.z,ol=Math.hypot(ox,oz)
+     const ang=ol>1e-3?Math.atan2(ox,oz):Math.random()*Math.PI*2
+     const gxb=height(b.cx,b.cz)
+     const floorY=gxb>-60?gxb:a.y-2
+     b.axisV=new V(Math.sin(ang),0,-Math.cos(ang)).normalize()
+     b.delay=clamp((1-relY)*.22+(1-dImp)*.24+Math.random()*.045,0,.42)
+     b.dur=.62+Math.random()*.16
+     b.dropDist=Math.max(1.2,b.py-floorY+Math.min(2.2,b.h*.35))
+     b.tiltMax=.32+Math.random()*.75
+     b.drift=(.5+Math.random()*1.3)*(.6+Math.min(1,rec.hitR/12)*.6)
+     b.driftX=Math.sin(ang);b.driftZ=Math.cos(ang)
+     b.floorY=floorY
+    }
+    destruction.push({rec,t:0,duration:.95+H*.011,blockMode:true,blocks,isMesh:true,propMode:false})
+    a.mesh.userData.combatAnim=false
+    a.mesh.userData.gone=true
+    a.mesh.visible=false
+    spawnBuildingFractureFX(rec,blocks,impactPos)
+    return
+   }
+  }
   destruction.push({
    rec,t:0,
    duration:isProp?.42:(a.parts?.92:clamp(.62+targetHeight(a)*.016,.72,1.1)),
@@ -530,6 +832,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
  function updateDestruction(dt){
   for(let i=destruction.length-1;i>=0;i--){
    const d=destruction[i],a=d.rec.a
+   if(d.blockMode){updateBlockCollapse(d,dt);continue}
    if(d.isChunk){
     if(d.delay>0){
      d.delay-=dt
@@ -2196,6 +2499,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
 
  function reset(quiet=true){
   projectilesClear()
+  for(const d of destruction)disposeBlockEntry(d)
   destruction.length=0
   shaking.length=0
   for(const [a,snap] of touched)restoreOne(a,snap)
@@ -2526,6 +2830,9 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    fxAvailable:!!(fx&&fx.available),fx:{...cachedFxStats},
    hud:hud?hud.inspect():{visible:false,missing:true},
    destructionCount:destruction.length,
+   buildingFracturesActive:destruction.reduce((s,d)=>s+(d.blockMode?1:0),0),
+   buildingBlocksAlive:destruction.reduce((s,d)=>s+(d.blocks?d.blocks.reduce((n,b)=>n+(b.mesh?1:0),0):0),0),
+   buildingBlocksSpawned,
    projectileDirs:projectiles.map(p=>p.vel.clone().normalize().toArray()),
    projectileTargets:projectiles.map(p=>p.target?p.target.id:null),
    projectilePos:projectiles.map(p=>p.mesh.position.toArray()),
@@ -2533,7 +2840,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    targetsTotal:targetList.length,
    targetsBreakdown:{building:buildingTargets,architecture:architectureTargets,fence:fenceTargets,prop:propTargets,total:targetList.length},
    viewVisible:state.viewVisible,hint:ui.tip?ui.tip.textContent:'',
-  wallHitFx:state.wallHitFx,scorchSpawned:state.scorchSpawned,wallChipsSpawned:state.wallChipsSpawned,
+  wallHitFx:state.wallHitFx,scorchSpawned:state.scorchSpawned,craterSpawned:state.craterSpawned,wallChipsSpawned:state.wallChipsSpawned,
   scorchActive:effects.reduce((s,e)=>s+(e.kind==='scorch'?1:0),0),
   chipActive:effects.reduce((s,e)=>s+(e.kind==='chip'?1:0),0),
   chunksCollapsed:state.chunksCollapsed,

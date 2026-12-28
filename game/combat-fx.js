@@ -41,14 +41,25 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
     tunedExplosions[newId]=Object.assign({},b,over)
    }
    derive('wall_shell_breach','at4_84mm',{
-    chunks:{count:14,colors:[9078140,10197468,7301730],hot:.2},
+    fireballs:14, heat:.82,
+    smoke:Object.assign({},G.EXPLOSIONS.at4_84mm.smoke,{count:15,life:2.8}),
+    dust:Object.assign({},G.EXPLOSIONS.at4_84mm.dust,{count:28}),
+    shrapnel:Object.assign({},G.EXPLOSIONS.at4_84mm.shrapnel,{count:150,speed:40}),
+    chunks:{count:8,colors:[9078140,10197468,7301730],hot:.2},
     mark:{scorch:0,crater:0,dent:0},
-    smoke:Object.assign({},G.EXPLOSIONS.at4_84mm.smoke,{life:3.1})
+    flash:Object.assign({},G.EXPLOSIONS.at4_84mm.flash,{light:40,life:.34,intensity:3.0}),
+    shock:{duration:.26},
+    shake:1.15,
+    push:9
    })
    derive('wall_missile_blast','pg7v',{
-    chunks:{count:18,colors:[9078140,10197468,7301730],hot:.2},
+    fireballs:18, heat:.86,
+    smoke:Object.assign({},G.EXPLOSIONS.pg7v.smoke,{count:16,life:3.0}),
+    chunks:{count:10,colors:[9078140,10197468,7301730],hot:.2},
     mark:{scorch:0},
-    smoke:Object.assign({},G.EXPLOSIONS.pg7v.smoke,{life:3.2})
+    flash:Object.assign({},G.EXPLOSIONS.pg7v.flash,{light:50,life:.36,intensity:3.5}),
+    shock:{duration:.28},
+    shake:1.3
    })
    derive('small_hit_burst','m72_66mm',{
     chunks:{count:2,colors:[9078140,10197468],hot:.2},
@@ -56,8 +67,13 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
     smoke:Object.assign({},G.EXPLOSIONS.m72_66mm.smoke,{life:2.6})
    })
    derive('collapse_blast','m72_66mm',{
-    chunks:{count:8,colors:[9078140,10197468,7301730],hot:.25},
-    mark:{scorch:0,crater:0,dent:0}
+    fireballs:12, heat:.8,
+    smoke:Object.assign({},G.EXPLOSIONS.m72_66mm.smoke,{count:20,life:3.4}),
+    dust:Object.assign({},G.EXPLOSIONS.m72_66mm.dust,{count:38}),
+    chunks:{count:6,colors:[9078140,10197468,7301730],hot:.2},
+    flash:Object.assign({},G.EXPLOSIONS.m72_66mm.flash,{light:36,life:.3,intensity:2.4}),
+    mark:{scorch:0,crater:0,dent:0},
+    shake:1.2
    })
   }
   renderer=G3.createVfxRenderer(T,{
@@ -70,8 +86,8 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
     marklessAt:(x,z)=>{const h=height(x,z);return isLake?!!isLake(x,z,h):false},
     cratersAt:(x,z)=>{const h=height(x,z);return h>-60&&!(isLake&&isLake(x,z,h))}
    },
-   puffStyle:'faceted',
-   puffLook:{ detail:1, flameOpacity:0.95, smokeOpacity:0.78, writesDepth:false },
+   puffStyle:'soft',
+   puffLook:{ detail:2, flameOpacity:0.92, smokeOpacity:0.6, writesDepth:false },
    lightDirection:[-0.58,0.75,-0.22],
    lightScale:Math.PI,
    pointScale:touchDevice?540:700,
@@ -174,14 +190,27 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
    // Do NOT stack extra workshop dust recipes here (double smoke turns into white cotton-ball fog).
    ok(()=>world.explosion('wall_shell_breach',pOut,{ scale:clamp(scaleOpt||0.9,.5,1.4), direction:nArr, seed:s, source:sourceKey||undefined }))
    ok(()=>world.play('impact_concrete',pOut,{ direction:d, normal:nArr, seed:nextSeed() }))
+   // 顺着弹着法线方向喷出一股定向尘浪，像墙体被凿开时向外冲出的粉尘；再露出一小簇钢筋碎屑。
+   ok(()=>world.burst('dust',pOut,[nx,Math.max(.3,ny),nz],6,3.2))
+   ok(()=>world.play('rebar_expose',pOut,{ direction:d, normal:nArr, seed:nextSeed() }))
   }else if(kind==='missile'){
    ok(()=>world.explosion('wall_missile_blast',pOut,{ scale:scaleOpt||1.1, direction:nArr, seed:s, source:sourceKey||undefined }))
    ok(()=>world.play('impact_concrete',pOut,{ direction:d, normal:nArr, seed:nextSeed() }))
+   ok(()=>world.burst('dust',pOut,[nx,Math.max(.3,ny),nz],8,3.4))
+   ok(()=>world.play('rebar_expose',pOut,{ direction:d, normal:nArr, seed:nextSeed() }))
    // Ground fire only on/near the ground — never floating on a high wall facade.
    if(sourceKey&&point.y-gy<5)ok(()=>world.fire({ point:[point.x,gy+.2,point.z], radius:1.5, height:3.2, life:7, source:sourceKey }))
   }else if(kind==='chunk'){
    // Per-chunk break: lightweight concrete dust only (real 3D chunk meshes + brick chips carry the visual).
    ok(()=>world.burst('dust',[point.x+nx*.5,point.y+ny*.5,point.z+nz*.5],[nx,Math.max(.3,ny),nz],4,2.4))
+  }else if(kind==='blockDust'){
+   // Ordinary building block fracture: one small billowing dust puff per dropping storey block.
+   ok(()=>world.burst('dust',[point.x,point.y,point.z],[(Math.random()-.5)*.5,1,(Math.random()-.5)*.5],7,2.4))
+  }else if(kind==='blockLand'){
+   // Block hitting the ground: low ground-hugging dust ring + fine grit.
+   const gp=[point.x,Math.max(gy+.45,point.y),point.z]
+   ok(()=>world.burst('dust',gp,[0,1,0],8,3.4))
+   ok(()=>world.burst('dust',gp,[1,0.15,.4],4,2.2))
   }else if(kind==='collapse'){
    // Whole-section collapse: brick masonry blast + masonry dust clouds (no building_collapse showroom timeline).
    const r=scaleOpt||1
@@ -202,6 +231,7 @@ function createCombatVfx({ scene, camera, height, isLake, waterLevelAt, touchDev
    // Non-lethal wall impact: small flash + sparks + concrete spall at exact contact point.
    ok(()=>world.explosion('small_hit_burst',pOut,{ scale:.28, direction:nArr, seed:s }))
    ok(()=>world.play('impact_concrete',pOut,{ direction:d, normal:nArr, seed:nextSeed() }))
+   ok(()=>world.burst('dust',pOut,[nx,Math.max(.3,ny),nz],4,2.0))
   }
   // Immediately sync instance buffers so the very first rendered frame already shows the explosion.
   try{ renderer.update(0); cleanMeshes() }catch(e){}

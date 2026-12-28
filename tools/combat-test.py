@@ -890,6 +890,189 @@ def verify_traffic_and_crush(page, tag="desktop"):
     assert not page.errors, f"[{tag}] 交通/碾压测试期间出现 console.error / pageerror:\n" + "\n".join(page.errors[:20])
     print(f"[通过] [{tag}] 交通防卡死（90s 仿真 0 卡死）+ 坦克碾压移动车辆继续前进（{time.time() - t0:.1f}s）", flush=True)
 
+def verify_building_fracture(page, tag="desktop"):
+    """普通建筑（非精细切片的 Architecture）：命中破口/裂纹贴花 + 致死分块解体塌落 + 复原 回归断言。"""
+    t0 = time.time()
+    if page.evaluate("() => !Yushi.combat.active || Yushi.combat.type !== 'tank'"):
+        page.evaluate("() => Yushi.combat.enter('tank')")
+        page.wait_for_function("() => Yushi.combat.active === true && Yushi.combat.type === 'tank'", timeout=25000)
+    start_state = page.evaluate("""() => {
+      const ins = Yushi.combat.inspect();
+      Yushi.combat.reset(false);
+      Yushi.combat.update(1/60, {});
+      return {pos: ins.vehiclePos, heading: Yushi.combat.heading};
+    }""")
+    picked = page.evaluate("""() => {
+      Yushi.combat.reset(false);
+      const list = Yushi.combat.findTargetsNear(0, 0, 6000, 99999, 'building').filter(t => t.kind === 'Architecture' && !t.isChunk && t.baseHp <= 4 && t.h >= 10 && t.h <= 42);
+      const arch = list.map(t => Yushi.combat.recordById(t.id)).filter(Boolean);
+      const insideAny = (x, z, pad) => arch.some(o => x > o.wx0 - pad && x < o.wx1 + pad && z > o.wz0 - pad && z < o.wz1 + pad);
+      for (const rec of arch) {
+        if (rec.r < 6 || rec.r > 24) continue;
+        let iso = true;
+        for (const o of arch) {
+          if (o.id === rec.id) continue;
+          if (o.wx1 > rec.wx0 - 1 && o.wx0 < rec.wx1 + 1 && o.wz1 > rec.wz0 - 1 && o.wz0 < rec.wz1 + 1) { iso = false; break; }
+        }
+        if (!iso) continue;
+        const tx = rec.x, ty = rec.y + rec.h * .38, tz = rec.z;
+        const dist = Math.max(22, rec.r * 1.15 + 14);
+        for (let a = 0; a < 32; a++) {
+          const ang = a / 32 * Math.PI * 2;
+          const px = tx + Math.cos(ang) * dist, pz = tz + Math.sin(ang) * dist;
+          if (insideAny(px, pz, 1.5)) continue;
+          if (Yushi.obstacleAt(px, pz, 0)) continue;
+          const h = Math.atan2(tx - px, -(tz - pz));
+          Yushi.combat.placeVehicle(px, pz, h); Yushi.combat.setTestHeading(h); Yushi.combat.update(1/60, {});
+          const vp = Yushi.combat.inspect().vehiclePos;
+          const eye = [vp[0], vp[1] + 2.2, vp[2]];
+          const tr = Yushi.combat.traceSegment(eye[0], eye[1], eye[2], tx, ty, tz);
+          if (!tr || tr.recId !== rec.id || tr.dist < 12) continue;
+          const relH = tr.point[1] - vp[1];
+          if (relH < 1.0 || relH > rec.h * .8) continue;
+          const chk = Yushi.combat.traceSegment(eye[0], eye[1], eye[2], tr.point[0], tr.point[1], tr.point[2]);
+          if (!chk || chk.recId !== rec.id) continue;
+          Yushi.combat.reset(false);
+          return {id: rec.id, baseHp: rec.baseHp, px, pz, hd: h, point: tr.point, dist: tr.dist};
+        }
+      }
+      return null;
+    }""")
+    assert picked, f"[{tag}] 找不到可用于分块解体测试的独立普通建筑"
+    tid = picked["id"]
+
+    def fire_at_point(pt):
+        seq0 = page.evaluate("() => { const a = Yushi.combat.lastImpacts(); return a.length ? a[a.length - 1].seq : 0; }")
+        for attempt in range(3):
+            step_idle(page, 120)  # wait for main-gun reload & settle
+            page.evaluate("([x, y, z]) => { Yushi.combat.debugFireAt(x, y, z); }", pt)
+            for _ in range(200):
+                imp = page.evaluate("""([seq0]) => {
+                  Yushi.combat.update(1/60, {});
+                  const a = Yushi.combat.lastImpacts();
+                  const l = a.length ? a[a.length - 1] : null;
+                  return l && l.seq > seq0 ? l : null;
+                }""", [seq0])
+                if imp:
+                    return imp
+        return None
+
+    page.evaluate("""([c]) => {
+      Yushi.combat.reset(false);
+      Yushi.combat.placeVehicle(c.px, c.pz, c.hd);
+      Yushi.combat.setTestHeading(c.hd);
+      Yushi.combat.update(1/60, {});
+    }""", [picked])
+    before = page.evaluate("(id) => Yushi.combat.recordById(id)", tid)
+    assert before["hp"] == before["baseHp"] and before["meshVisible"] is True and before["uGone"] is False, f"[{tag}] 分块测试建筑初始状态异常: {before}"
+    ins0 = page.evaluate("() => Yushi.combat.inspect()")
+
+    # 1) 第一发（非致死）：墙面必须留下焦痕 + 破口贴花，飞溅碎砖增加，且不触发分块解体
+    imp1 = fire_at_point(picked["point"])
+    assert imp1 and imp1["recId"] == tid, f"[{tag}] 第一发未命中建筑 {tid}: {imp1}"
+    step_idle(page, 30)
+    rec1 = page.evaluate("(id) => Yushi.combat.recordById(id)", tid)
+    ins1 = page.evaluate("() => Yushi.combat.inspect()")
+    assert rec1["destroying"] is False and rec1["destroyed"] is False and 0 < rec1["hp"] < rec1["baseHp"], (
+        f"[{tag}] 非致死命中后血量/状态异常: hp={rec1['hp']}/{rec1['baseHp']} destroying={rec1['destroying']}"
+    )
+    d_scorch = ins1["scorchSpawned"] - ins0["scorchSpawned"]
+    d_crater = ins1["craterSpawned"] - ins0["craterSpawned"]
+    d_chips = ins1["wallChipsSpawned"] - ins0["wallChipsSpawned"]
+    d_hits = ins1["wallHitFx"] - ins0["wallHitFx"]
+    assert d_hits >= 1 and d_scorch >= 1 and d_crater >= 1, (
+        f"[{tag}] 命中墙面缺少焦痕/破口贴花: +wallHitFx={d_hits} +scorch={d_scorch} +crater={d_crater}"
+    )
+    assert d_chips >= 10, f"[{tag}] 命中碎砖飞溅数量过少: +{d_chips}"
+    assert ins1["buildingBlocksSpawned"] == ins0["buildingBlocksSpawned"] and ins1["buildingFracturesActive"] == 0, (
+        f"[{tag}] 非致死命中不应触发建筑分块解体: blocks {ins0['buildingBlocksSpawned']}->{ins1['buildingBlocksSpawned']} active={ins1['buildingFracturesActive']}"
+    )
+    assert ins1["fx"]["available"] is True and ins1["fx"]["active"] > 0, f"[{tag}] 命中后 game-vfx 粒子未激活: {ins1['fx']}"
+
+    # 2) 第二发（致死）：立即进入分块解体（独立刚体块 ≤ 12，原网格隐藏），随后在有限时间内全部落地并彻底消失
+    imp2 = fire_at_point(picked["point"])
+    assert imp2 and imp2["recId"] == tid, f"[{tag}] 第二发未命中建筑 {tid}: {imp2}"
+    death = page.evaluate("""([id]) => {
+      for (let i = 0; i < 160; i++) {
+        Yushi.combat.update(1/60, {});
+        const r = Yushi.combat.recordById(id);
+        const ins = Yushi.combat.inspect();
+        if (r.destroying || r.destroyed) {
+          return {tick: i + 1, destroying: r.destroying, destroyed: r.destroyed, gone: r.gone, hp: r.hp,
+                  meshVisible: r.meshVisible, uGone: r.uGone, spawned: ins.buildingBlocksSpawned,
+                  alive: ins.buildingBlocksAlive, active: ins.buildingFracturesActive, destroyedCount: ins.destroyedCount};
+        }
+      }
+      return null;
+    }""", [tid])
+    assert death is not None and death["destroying"] is True and death["destroyed"] is False, f"[{tag}] 致死命中后未进入分块解体: {death}"
+    spawned_count = death["spawned"] - ins0["buildingBlocksSpawned"]
+    assert 2 <= spawned_count <= 12, f"[{tag}] 普通建筑分块数量异常（应 2~12 块，控制性能）: {spawned_count}"
+    assert death["alive"] >= 2 and death["active"] == 1, f"[{tag}] 分块解体未激活刚体块: {death}"
+    assert death["uGone"] is True and death["meshVisible"] is False, f"[{tag}] 分块解体开始时原整栋网格未隐藏: {death}"
+    assert death["hp"] <= 0, f"[{tag}] 进入解体时 hp 应 ≤ 0: {death['hp']}"
+
+    trace = page.evaluate("""([id]) => {
+      const out = {ticks: 0, peakAlive: 0, peakDraw: 0, peakActive: 0, done: null};
+      for (let i = 0; i < 200; i++) {
+        const t = performance.now();
+        Yushi.combat.update(1/60, {});
+        const ms = performance.now() - t;
+        const r = Yushi.combat.recordById(id);
+        const ins = Yushi.combat.inspect();
+        out.ticks = i + 1;
+        if (ins.buildingBlocksAlive > out.peakAlive) out.peakAlive = ins.buildingBlocksAlive;
+        if (ins.buildingFracturesActive > out.peakActive) out.peakActive = ins.buildingFracturesActive;
+        if (ins.fx.drawCalls > out.peakDraw) out.peakDraw = ins.fx.drawCalls;
+        if (ms > 40) out.slowTick = (out.slowTick || 0) + 1;
+        if (r.destroyed) {
+          out.done = {destroyed: r.destroyed, gone: r.gone, meshVisible: r.meshVisible, uGone: r.uGone,
+                      alive: ins.buildingBlocksAlive, active: ins.buildingFracturesActive,
+                      spawned: ins.buildingBlocksSpawned, destroyedCount: ins.destroyedCount};
+          break;
+        }
+      }
+      return out;
+    }""", [tid])
+    assert trace["done"] is not None, f"[{tag}] 普通建筑分块塌落未在 3.3s 内完成: {trace}"
+    d = trace["done"]
+    assert trace["peakAlive"] >= 2 and trace["peakActive"] == 1, f"[{tag}] 塌落过程刚体块未经历活动期: {trace}"
+    assert d["alive"] == 0 and d["active"] == 0 and d["gone"] is True and d["meshVisible"] is False, (
+        f"[{tag}] 塌落结束后仍有残留块/未隐藏: {d}"
+    )
+    assert d["spawned"] == death["spawned"], f"[{tag}] 塌落期间分块计数异常变化: {death['spawned']} -> {d['spawned']}"
+    assert d["destroyedCount"] >= 1, f"[{tag}] 塌落完成后摧毁计数未增加: {d['destroyedCount']}"
+    assert trace["ticks"] <= 150, f"[{tag}] 普通建筑塌落历时过长（{trace['ticks']} tick）"
+    assert trace["peakDraw"] <= 22, f"[{tag}] 塌落期间 drawCalls 峰値过高: {trace['peakDraw']}"
+    assert not trace.get("slowTick"), f"[{tag}] 塌落期间出现 {trace['slowTick']} 个 >40ms 的 update 卡顿 tick"
+
+    # 3) X / reset 恢复：原建筑完整复原，无残留刚体块
+    page.evaluate("() => { Yushi.combat.reset(false); Yushi.combat.update(1/60, {}); }")
+    after = page.evaluate("(id) => Yushi.combat.recordById(id)", tid)
+    ins_after = page.evaluate("() => Yushi.combat.inspect()")
+    assert after["hp"] == before["hp"] and after["destroying"] is False and after["destroyed"] is False, f"[{tag}] 恢复后血量/状态异常: {after}"
+    assert after["meshVisible"] is True and after["uGone"] is False and after["gone"] is False, f"[{tag}] 恢复后原建筑网格未重新显示: {after}"
+    assert all(approx(a, b, 1e-4) for a, b in zip(after["meshPos"], before["meshPos"])), f"[{tag}] 恢复后建筑位置偏移: {after['meshPos']} vs {before['meshPos']}"
+    assert all(approx(a, b, 1e-4) for a, b in zip(after["meshScale"], before["meshScale"])), f"[{tag}] 恢复后建筑缩放异常: {after['meshScale']} vs {before['meshScale']}"
+    assert ins_after["buildingBlocksAlive"] == 0 and ins_after["buildingFracturesActive"] == 0, (
+        f"[{tag}] 恢复后仍有残留分块: alive={ins_after['buildingBlocksAlive']} active={ins_after['buildingFracturesActive']}"
+    )
+
+    # 复位坦克位置/朝向，避免污染后续套件
+    rest = page.evaluate("""([x, z, h]) => {
+      Yushi.combat.reset(false);
+      Yushi.combat.placeVehicle(x, z, h);
+      Yushi.combat.setTestHeading(h);
+      Yushi.combat.update(0.0001, {});
+      return Yushi.combat.inspect().vehiclePos;
+    }""", [start_state["pos"][0], start_state["pos"][2], start_state["heading"]])
+    assert math.hypot(rest[0] - start_state["pos"][0], rest[2] - start_state["pos"][2]) < 2.0, (
+        f"[{tag}] 分块测试后坦克未复原: {rest} vs {start_state['pos']}"
+    )
+    assert not page.errors, f"[{tag}] 建筑分块解体测试期间出现 console.error / pageerror:\n" + "\n".join(page.errors[:20])
+    print(f"[通过] [{tag}] 普通建筑命中破口贴花 + 分块解体塌落（{spawned_count} 块，{trace['ticks']} tick / {trace['ticks']/60:.2f}s 落尽，峰值 drawCalls {trace['peakDraw']}）+ 复原（{time.time() - t0:.1f}s）", flush=True)
+
+
 def run_desktop(browser, base_url, out_dir):
     print("\n========== 套件 1：桌面 HTTP 全套硬断言 ==========", flush=True)
     t0 = time.time()
@@ -1190,6 +1373,7 @@ def run_desktop(browser, base_url, out_dir):
 
     verify_fine_destruction(page, full=True, out_dir=out_dir, tag="desktop")
     verify_traffic_and_crush(page, tag="desktop")
+    verify_building_fracture(page, tag="desktop")
 
     # 8. 飞机：N 切换（位置跟随而非 (0,0)）、E 下降、Q 上升、W 前进、俯仰有界、导弹制导命中
     tpos_before_plane = ins_rest["vehiclePos"]
