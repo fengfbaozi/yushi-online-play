@@ -55,6 +55,7 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
  const treats=scene.getObjectByName('猫条寻宝')
  const gallery=new T.Group(),copies=[],pointers=new Map(),eye=new V(),forward=new V(),right=new V(),up=new V(),speed=new V(),target=new V()
  gallery.name='合影分身';gallery.visible=false;scene.add(gallery)
+ const focusCanvas=()=>{const sink=document.getElementById('keySink');(sink||canvas).focus({preventScroll:true})}
  let active=false,posing=false,seq=0,yaw=0,pitch=0,turn=0,tilt=0,dolly=0,timer
  const selected=()=>copies[$('castSelect').selectedIndex]
  const role=()=>ride()?.bus?'校车':ride()?.bike?'骑行':['奶娃','猫咪','奶嘴'][mode()]
@@ -76,7 +77,7 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
  function setPose(value){
   stopFlight()
   posing=value;document.body.classList.toggle('posing',value)
-  resetKeys();pointers.clear();controls();canvas.focus({preventScroll:true})
+  resetKeys();pointers.clear();controls();focusCanvas()
  }
  function open(){
   if(active||!$('loading').hidden||$('atlas').open)return
@@ -112,7 +113,7 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
  }
  function duplicate(){
   if(!active)return
-  if(document.activeElement===$('castName'))canvas.focus({preventScroll:true})
+  if(document.activeElement===$('castName'))focusCanvas()
   const group=new T.Group(),kind=role(),vehicle=ride(),cleanup=[]
   group.position.copy(player.position);group.quaternion.copy(player.quaternion)
   if(!vehicle?.bus){
@@ -223,8 +224,8 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
  }
  function key(e,k){
   if(!active)return false
-  if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement){
-   if(!e.isComposing&&(k==='enter'||k==='escape')){e.preventDefault();e.target.blur();canvas.focus({preventScroll:true})}
+  if((e.target instanceof HTMLInputElement&&e.target.id!=='keySink')||e.target instanceof HTMLSelectElement){
+   if(!e.isComposing&&(k==='enter'||k==='escape')){e.preventDefault();e.target.blur();focusCanvas()}
    return true
   }
   if(k==='enter'&&e.target instanceof HTMLButtonElement)return true
@@ -246,7 +247,7 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
   if(e.type==='wheel'){zoom(Math.exp(clamp(e.deltaY,-200,200)*.0014));return}
   const id=e.pointerId
   if(e.type==='pointerdown'){
-   canvas.focus({preventScroll:true});canvas.setPointerCapture(id)
+   focusCanvas();canvas.setPointerCapture(id)
    pointers.set(id,e);return
   }
   if(e.type!=='pointermove'){pointers.delete(id);return}
@@ -281,7 +282,7 @@ function photoStudio({scene,canvas,camera,player,actor,cat,mouth,keys,resetKeys,
  $('showCast').onclick=()=>copies.length?edit($('castEdit').hidden):status('点击「复制模型」留下第一个分身')
  $('castName').oninput=rename
  $('castName').onfocus=()=>{stopFlight();resetKeys();$('castName').select()}
- $('castSelect').onchange=()=>{edit(true);$('castSelect').blur()}
+ $('castSelect').onchange=()=>{edit(true);$('castSelect').blur();focusCanvas()}
  $('removeCopy').onclick=remove
  return {open,key,update,status,get active(){return active},get posing(){return posing},get yaw(){return yaw}}
 }

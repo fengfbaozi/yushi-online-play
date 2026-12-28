@@ -736,6 +736,38 @@ function savePhoto(){
   },'image/png')
  }catch(e){takingPhoto=false;studio.status('保存失败，请重试');console.warn(e)}
 }
+// Keep a read-only input focused while playing. Video-speed extensions such as
+// Global Speed ignore their A/S/D/W/Q/G/R/X/Z page hotkeys when an editable
+// element owns focus; otherwise they stopImmediatePropagation() in window
+// capture and the game never sees WASD. Read-only + inputmode=none avoids IME
+// composition and mobile keyboards, while keys still bubble to window listeners.
+const keySink=touch?null:document.createElement('input')
+if(keySink){
+ keySink.id='keySink';keySink.type='text';keySink.readOnly=true;keySink.tabIndex=-1
+ keySink.autocomplete='off';keySink.spellcheck=false
+ keySink.setAttribute('aria-hidden','true');keySink.setAttribute('inputmode','none')
+ keySink.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;opacity:0;background:transparent;color:transparent;caret-color:transparent;pointer-events:none;z-index:-1'
+ document.body.append(keySink)
+}
+function editorNode(el){
+ return !!el&&el!==keySink&&(el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement||el instanceof HTMLSelectElement||el.isContentEditable)
+}
+function focusGame(){
+ const el=keySink||canvas
+ if(document.activeElement!==el)el.focus({preventScroll:true})
+}
+if(keySink){
+ focusGame()
+ // Clicking any non-editable game control gives keyboard control back to the
+ // sink; real inputs (photo-renaming field) and selects keep their own focus.
+ document.addEventListener('click',e=>{
+  const t=e.target instanceof Element?e.target:null
+  if(t&&t.closest('input,textarea,select,[contenteditable]'))return
+  focusGame()
+ },false)
+ document.addEventListener('change',e=>{if(e.target instanceof HTMLSelectElement)setTimeout(focusGame,0)},true)
+ window.addEventListener('focus',()=>{if(!editorNode(document.activeElement))focusGame()})
+}
 // Use physical keys for movement, even if a Chinese IME reports key=Process.
 function inputKey(e){
  if(/^Key[A-Z]$/.test(e.code))return e.code[3].toLowerCase()
@@ -750,6 +782,8 @@ function resetKeys(){
 }
 window.addEventListener('keydown',e=>{
  if(e.ctrlKey||e.metaKey||e.altKey||!$('loading').hidden)return
+ const active=document.activeElement
+ if(keySink&&active!==keySink&&(active===document.body||active===document.documentElement||active===canvas||!active))focusGame()
  const k=inputKey(e)
  if(combat.active){
   if(studio.key(e,k))return
@@ -778,14 +812,14 @@ window.addEventListener('keydown',e=>{
 },true)
 window.addEventListener('keyup',e=>{keys[inputKey(e)]=false},true)
 window.onblur=resetKeys
-document.addEventListener('visibilitychange',resetKeys)
+document.addEventListener('visibilitychange',()=>{resetKeys();if(keySink&&!document.hidden&&!editorNode(document.activeElement))focusGame()})
 for(let el of document.querySelectorAll('#pad button,#brake')){el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);keys[el.dataset.key]=true};el.onlostpointercapture=()=>keys[el.dataset.key]=false}
 let fingers=new Map()
 function zoom(d){view.zoom=clamp(dist*view.zoom*d,over?70:choice===1?2:choice===2?11:4,over?2050:48)/dist;dirty=true}
 canvas.oncontextmenu=e=>e.preventDefault()
 canvas.tabIndex=-1;canvas.style.outline='none'
 canvas.onpointerdown=e=>{
- canvas.focus({preventScroll:true})
+ focusGame()
  canvas.setPointerCapture(e.pointerId)
  if(e.button===2&&e.pointerType==='mouse'){e.preventDefault();drivingPointer=e;return}
  fingers.set(e.pointerId,e)

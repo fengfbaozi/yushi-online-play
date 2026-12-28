@@ -45,6 +45,51 @@ GPU_ARGS = [
     "--disable-backgrounding-occluded-windows",
 ]
 
+# Mimics the real Global Speed extension (polywock/globalSpeed) page hotkeys that
+# users hit on Windows/Chromium: A/S/D/W/Q/E/R/G/X/Z/F are matched at document_start
+# on window capture, and when no editable element owns focus they call
+# preventDefault + stopImmediatePropagation (plus a top-left speed readout such
+# as "1.0"). Read-only input focus (#keySink) makes the extension return early,
+# which is exactly what this init script reproduces.
+KEY_CONFLICT_SIM_JS = r"""
+(() => {
+  const hot = new Set(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','KeyG','KeyX','KeyZ','KeyF']);
+  const captured = new Set();
+  window.__gsSimBlocked = [];
+  const isEditing = el => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  const showHud = text => {
+    let hud = document.getElementById('gsSimHud');
+    if (!hud) {
+      hud = document.createElement('div');
+      hud.id = 'gsSimHud';
+      hud.style.cssText = 'position:fixed;left:12px;top:10px;z-index:2147483647;padding:4px 8px;border-radius:6px;background:#222;color:#fff;font:13px monospace;';
+      (document.body || document.documentElement).append(hud);
+    }
+    hud.textContent = text;
+  };
+  window.addEventListener('keydown', e => {
+    if (document.activeElement?.tagName === 'IFRAME') return;
+    if (document.pointerLockElement) return;
+    if (!hot.has(e.code)) return;
+    const target = e.target;
+    if (isEditing(target)) return;
+    const active = document.activeElement;
+    if (target !== active && isEditing(active)) return;
+    captured.add(e.code);
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.__gsSimBlocked.push(e.code);
+    showHud(e.code === 'KeyA' ? '0.9' : e.code === 'KeyD' ? '1.1' : '1.0');
+  }, true);
+  window.addEventListener('keyup', e => {
+    if (captured.delete(e.code)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+})();
+"""
+
 
 def approx(a, b, tol=1e-3):
     return abs(a - b) <= tol
@@ -1123,6 +1168,8 @@ def run_desktop(browser, base_url, out_dir):
     ctx = browser.new_context(viewport={"width": 1280, "height": 800}, service_workers="block")
     page = ctx.new_page()
     attach_watchers(page, "desktop")
+    # 本轮桌面套件全程在“模拟 Global Speed 热键拦截”环境下跑，确保修复后 WASD 与全部快捷键稳定可用。
+    page.add_init_script(KEY_CONFLICT_SIM_JS)
     boot_page(page, f"{base_url}?lite=0")
 
     # 0. 初始状态与真实模型
@@ -1137,8 +1184,41 @@ def run_desktop(browser, base_url, out_dir):
     spawn_pos = ins0["playerPos"]
     print("[通过] 初始模型预加载：坦克 31 网格、飞机 50 网格，按钮 SVG/B 标记完好", flush=True)
 
+    # 0b. 键盘焦点吸收器：模拟 Global Speed 类倍速扩展在 window 捕获阶段 stopImmediatePropagation。
+    focus_id = page.evaluate("() => document.activeElement && document.activeElement.id")
+    assert focus_id == "keySink", f"桌面端初始焦点未落在只读键盘吸收器上: {focus_id!r}"
+    # 先复现根因：焦点一旦掉到 body，扩展会吞掉 W 并弹出左上角速度数字 1.0，游戏收不到键。
+    repro = page.evaluate("""() => {
+      window.__gsSimBlocked.length = 0;
+      document.getElementById('keySink').blur();
+      return document.activeElement === document.body || document.activeElement === document.documentElement;
+    }""")
+    assert repro, "无法把焦点移到 body 以复现扩展劫持"
+    page.keyboard.down("w")
+    blocked_repro = page.evaluate("() => window.__gsSimBlocked.slice()")
+    assert blocked_repro == ["KeyW"], f"模拟扩展未在焦点丢失时拦截 W: {blocked_repro}"
+    assert "w" not in page.evaluate("() => Yushi.combatDebug().keysDown"), "焦点丢失时 W 不应写入 keys（应被扩展吞掉）"
+    assert page.locator("#gsSimHud").inner_text() == "1.0", "模拟扩展未显示左上角速度数字 1.0"
+    page.keyboard.up("w")
+    # 恢复焦点后：只读输入让扩展提前返回，W/A/S/D 全部送达游戏，左上角速度数字不再出现。
+    page.evaluate("""() => {
+      document.getElementById('keySink').focus({preventScroll:true});
+      window.__gsSimBlocked.length = 0;
+      document.getElementById('gsSimHud')?.remove();
+    }""")
+    for key in ("w", "a", "s", "d"):
+        page.keyboard.down(key)
+        assert key in page.evaluate("() => Yushi.combatDebug().keysDown"), f"扩展环境下按 {key.upper()} 未写入 keys"
+        page.keyboard.up(key)
+        assert key not in page.evaluate("() => Yushi.combatDebug().keysDown"), f"扩展环境下松开 {key.upper()} 未清除 keys"
+    blocked_after = page.evaluate("() => window.__gsSimBlocked.slice()")
+    assert blocked_after == [], f"焦点吸收器生效后仍被模拟扩展拦截: {blocked_after}"
+    assert page.locator("#gsSimHud").count() == 0, "焦点吸收器生效后左上角仍出现倍速数字"
+    print("[通过] 扩展冲突回归：焦点丢失可复现 W 被吞+左上角 1.0；只读吸收器让 WASD 全部送达且扩展零拦截", flush=True)
+
     # 1. 奶嘴模式按 B 拒绝进入战斗
     page.locator("#modes button").nth(2).click()
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "keySink", "点击模式按钮后焦点未回到键盘吸收器"
     assert page.evaluate("() => Yushi.combatDebug().choice") == 2, "未能切换到奶嘴模式"
     page.keyboard.press("b")
     page.wait_for_timeout(300)
@@ -1172,6 +1252,11 @@ def run_desktop(browser, base_url, out_dir):
 
     page.locator("#photo").click()
     page.wait_for_function("() => Yushi.combatDebug().studioActive === true", timeout=10000)
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "keySink", "进入拍照模式后焦点未回到键盘吸收器"
+    page.keyboard.down("w")
+    assert "w" in page.evaluate("() => Yushi.combatDebug().keysDown"), "拍照模式下 W 未送达（被键盘吸收器或扩展吞掉）"
+    page.keyboard.up("w")
+    assert "w" not in page.evaluate("() => Yushi.combatDebug().keysDown"), "拍照模式下松开 W 未清除"
     page.keyboard.press("b")
     page.wait_for_timeout(300)
     assert page.evaluate("() => Yushi.combat.active") is False, "拍照模式按 B 不应进入战斗"
@@ -1631,6 +1716,8 @@ def run_desktop(browser, base_url, out_dir):
     print("[通过] 全局「重新开始」完整复位战斗与世界状态", flush=True)
 
     # 错误汇总硬断言
+    blocked_end = page.evaluate("() => window.__gsSimBlocked.slice()")
+    assert blocked_end == [], f"桌面套件全程仍有按键被模拟扩展拦截: {blocked_end}"
     assert not page.errors, "桌面套件出现 console.error / pageerror:\n" + "\n".join(page.errors[:20])
     ctx.close()
     print(f"[完成] 桌面套件通过，耗时 {time.time() - t0:.1f}s，console/page 错误 0", flush=True)
