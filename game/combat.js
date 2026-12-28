@@ -1046,8 +1046,15 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!baseGeoIdx)return false
   const origIndexCopy=new baseGeoIdx.constructor(baseGeoIdx)
   const origPosCopy=new Float32Array(baseMesh.geometry.attributes.position.array)
+  // Physics uses its own geometry so collision rebuilds (broken chunks) never
+  // touch the renderable base mesh's color/uv/normal/pane attributes.
+  const physGeo=new T.BufferGeometry()
+  physGeo.setAttribute('position',new T.BufferAttribute(new Float32Array(origPosCopy),3))
+  physGeo.setIndex(new T.BufferAttribute(new origIndexCopy.constructor(origIndexCopy),1))
+  physGeo.computeBoundingBox()
+  baseMesh.userData.physicsGeometry=physGeo
   const group={
-   id:'fg-'+(++groupSeq),label,zoneId:zone.id||0,zone,baseA,baseMesh,material,
+   id:'fg-'+(++groupSeq),label,zoneId:zone.id||0,zone,baseA,baseMesh,material,physGeo,
    chunks:[],boxes:[],graph:null,groundY:Infinity,pendingFalls:0,
    physicsDirty:false,supportDirty:false,externalHidden:false,allGone:false,
    origIndexCopy,origPosCopy,btX:null,btZ:null,btY:null,triCellKey:null,centerX:baseA.x,centerZ:baseA.z,
@@ -1279,7 +1286,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
  // Rebuild baseMesh.geometry index removing triangles belonging to destroyed chunks,
  // which directly opens physical holes (physics.js hitsMesh reads geometry.index).
  function rebuildGroupPhysics(group){
-  const g=group.baseMesh.geometry,origIdx=group.origIndexCopy
+  const g=group.physGeo||group.baseMesh.geometry,origIdx=group.origIndexCopy
   if(!origIdx)return
   // Alive & not currently tumbling chunks form the exact collision solid (world AABB boxes
   // converted to baseMesh local space, 12 triangles per box). Removing all dead blocks from
@@ -1809,8 +1816,10 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!sim||typeof sim.obstacle!=='function')return true
   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
   if(!hit)return true
+  if(hit.walker||hit.bike||hit.path)return true
   if(hit.kind==='Bush'&&!hit.gone)return true
-  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi')&&!hit.gone)return true
+  if(hit.prop&&!hit.gone)return true
+  if(!hit.mesh&&!hit.service&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone)return true
   return false
  }
 
@@ -1822,6 +1831,8 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!sim||typeof sim.obstacle!=='function')return true
   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
   if(!hit)return true
+  // Pedestrians and pedal bikes never stall a tank.
+  if(hit.walker||hit.bike)return true
   // Bush hedges do not stop a tank; they get crushed instead.
   if(hit.kind==='Bush'&&!hit.gone){
    const rec=targetRecords.get(hit)
@@ -1834,10 +1845,18 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    if(rec){remember(hit);blast(new V(hit.x,hit.y+.6,hit.z),.8,'crush',forwardVector());finishDestroy(rec,true);onDirty?.()}
    return true
   }
-  // Parked cars get run over and explode under the tracks.
-  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi')&&!hit.gone){
+  // Cars, taxis and buses (parked or moving) get run over and explode under the tracks.
+  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone){
+   const bus=hit.kind==='Bus',pos=new V(hit.x,hit.y+(bus?1.6:1),hit.z)
    const rec=targetRecords.get(hit)
-   if(rec){remember(hit);blast(new V(hit.x,hit.y+1,hit.z),1.2,'vehicle',forwardVector(),'veh-'+rec.id);finishDestroy(rec,true);onDirty?.()}
+   if(rec){
+    remember(hit);blast(pos,bus?1.45:1.2,'vehicle',forwardVector(),'veh-'+rec.id);finishDestroy(rec,true);onDirty?.()
+   }else if(hit.path){
+    // Moving traffic never enters targetRecords: blast it out on the spot.
+    hit.gone=true;hit.fall=false;hit.pace=0
+    blast(pos,bus?1.45:1.2,'vehicle',forwardVector())
+    onDirty?.()
+   }else return false
    return true
   }
   return false
@@ -1847,7 +1866,14 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!inside(x,z))return false
   const gy=height(x,z)
   if(!(gy>-60)||isLake(x,z,gy))return false
-  if(sim&&typeof sim.obstacle==='function'&&sim.obstacle(tankProxy(x,gy,z,heading),null,false,0))return false
+  if(sim&&typeof sim.obstacle==='function'){
+   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
+   if(hit){
+    if(hit.walker||hit.bike||hit.path||hit.prop||hit.kind==='Bush')return true
+    if(!hit.mesh&&!hit.service&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone)return true
+    return false
+   }
+  }
   return true
  }
  function clearTankSpot(x,z,heading){
@@ -2529,7 +2555,10 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    id:g.id,label:g.label,zoneId:g.zoneId,groundY:g.groundY,usingSample:g.usingSample,
    baseX:g.baseA.x,baseY:g.baseA.y,baseZ:g.baseA.z,baseGone:!!g.baseA.gone,
    total:g.chunks.length,origTris:g.origIndexCopy.length/3,removedTris:g.removedTris,
-   colliderTris:g.baseMesh.geometry.index?g.baseMesh.geometry.index.count/3:0,
+   colliderTris:g.physGeo&&g.physGeo.index?g.physGeo.index.count/3:0,
+   baseRenderPosVerts:g.baseMesh.geometry.attributes.position?g.baseMesh.geometry.attributes.position.count:0,
+   baseRenderColorVerts:g.baseMesh.geometry.attributes.color?g.baseMesh.geometry.attributes.color.count:0,
+   baseRenderUvVerts:g.baseMesh.geometry.attributes.uv?g.baseMesh.geometry.attributes.uv.count:0,
    mergedVisible:!!(g.mergedMesh&&g.mergedMesh.visible),
    mergedNonZeroTris:(()=>{const a=g.mergedIndex;if(!a)return 0;let c=0;for(let i=0;i<a.length;i+=3){if(a[i]!==a[i+1]||a[i]!==a[i+2])c++}return c})(),
    groupIndex:slicedParts.indexOf(g),

@@ -127,7 +127,7 @@ function groupBounds(g,v,index){
  return bounds
 }
 function hitsMesh(a,b){
- const mesh=b.mesh,g=mesh.geometry,box=g.boundingBox,dx=a.x-mesh.position.x,dz=a.z-mesh.position.z
+ const mesh=b.mesh,g=mesh.userData&&mesh.userData.physicsGeometry?mesh.userData.physicsGeometry:mesh.geometry,box=g.boundingBox,dx=a.x-mesh.position.x,dz=a.z-mesh.position.z
  const low=a.y-mesh.position.y+.225,hi=low+(a.bus?2.15:a.cat?.47*a.catSize:a.pushable?.38:1.45)
  if(hi<box.min.y||low>box.max.y||dx<box.min.x-a.ext||dx>box.max.x+a.ext||dz<box.min.z-a.ext||dz>box.max.z+a.ext)return false
  const v=g.attributes.position.array,index=g.index.array
@@ -207,7 +207,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
   return false
  }
  let visit=0
- function obstacle(a,ignore=null,traffic=false,pad=0){
+ function obstacle(a,ignore=null,traffic=false,pad=0,filter=null){
   visit++
   const reach=a.ext+4+pad
   if(!traffic&&border(a))return a
@@ -217,6 +217,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
     for(const b of grid.get(k)||empty){
      if(a===b||b===ignore||!visible(b)||b.fall)continue
      if(traffic&&!(b.path||b.bike||b.bus||b.pushable))continue
+     if(filter&&!filter(b))continue
      if(collide(a,b,pad))return b
     }
     if(!traffic)for(const b of walls.get(k)||empty){
@@ -395,7 +396,12 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
    return bus
   }
  }
- function traffic(dt,p){
+ // Pedestrians share walkways: they sidestep and keep walking past other
+ // pedestrians and moving vehicles instead of deadlocking head-on.
+ const skipTraffic=()=>false
+ const walkerSoft=b=>!b.walker&&!b.path
+ const crowdNear=b=>b.walker||!!b.path
+ function traffic(dt,p,noPlayer=false){
   if(stream)refresh(p,dt)
   if(!dt)return
   for(const a of rocking){
@@ -405,22 +411,30 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
    }
    a.sway=a.kick*sin(a.rockTime*18)*Math.exp(-a.rockTime*4.6)
   }
-  const player=mode!==2&&!riding?person(p.x,p.y,p.z):null
+  const player=mode!==2&&!riding&&!noPlayer?person(p.x,p.y,p.z):null
   for(const a of dynamic){
    if(a.gone||a.fall||a.parked)continue
    if(a.virtual){a.elapsed=(a.elapsed||0)+dt;continue}
    const time=a.elapsed||0,x=a.x,z=a.z,y=a.y,angle=a.angle,slope=a.slope,stride=a.stride
    const near=a.walker?.85:.6
    let pace=min(1,(a.pace??1)+dt*.85)
+   const ghost=(a.ghost||0)>0
+   const soft=a.walker?walkerSoft:null
    // Advance a short distance to check the occupied space ahead. Never catch up after a stop.
    follow(a,time+dt*pace+near/a.rate);pose(a,a.x,a.z,a.angle)
-   const stop=player&&collide(a,player,.14)||obstacle(a,null,true,.045)
-   const pass=a.walker&&stop?.walker
-   if(stop&&!pass)pace=max(0,pace-dt*4.4)
+   const playerHit=!!(player&&collide(a,player,.14))
+   const stop=playerHit||obstacle(a,null,true,.045,ghost?skipTraffic:soft)
+   let wait=a.waitT||0
+   if(stop&&!ghost)pace=max(0,pace-dt*4.4)
+   if(stop&&!playerHit&&!ghost){
+    // After waiting too long at a crossing, creep past briefly so traffic never freezes forever.
+    wait+=dt
+    if(wait>2.8){wait=0;a.ghost=1.8;pace=max(pace,.32)}
+   }
+   if(a.walker)a.pass=!ghost&&obstacle(a,null,true,.38,crowdNear)?1.45:max(0,(a.pass||0)-dt)
    follow(a,time+dt*pace);pose(a,a.x,a.z,a.angle)
    if(a.walker){
     // Meet other students on the right, keeping the full body on dry ground.
-    a.pass=pass?1.45:max(0,(a.pass||0)-dt)
     const side=a.side||0,target=a.pass?.78:0
     const delta=side+min(dt*.96,max(-dt*.8,target-side))
     if(delta||side){
@@ -429,14 +443,25 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
       a.x=cx-a.c*k;a.z=cz+a.s*k
       // The baked lane gives the centre height. A small lateral offset does
       // not warrant a terrain raycast for every distant pedestrian.
-      if(isLake(a.x,a.z,a.y)||obstacle(a))continue
+      if(isLake(a.x,a.z,a.y)||obstacle(a,null,false,0,walkerSoft))continue
       a.side=k;break
      }
     }
    }
-   if((player&&collide(a,player,.055))||obstacle(a,null,true,.012)){
-    pose(a,x,z,angle);Object.assign(a,{y,angle,slope,stride,pace:0});continue
+   const grazing=(a.ghost||0)>0
+   const finalPlayer=player&&collide(a,player,.055)
+   if(finalPlayer||obstacle(a,null,true,.012,grazing?skipTraffic:soft)){
+    pose(a,x,z,angle);Object.assign(a,{y,angle,slope,stride,pace:0})
+    if(!finalPlayer&&!grazing){
+     // Thin static obstacles can sit between current pos and the look-ahead sample.
+     wait+=dt
+     if(wait>1.6){wait=0;a.ghost=1.8;a.pace=Math.max(.22,pace)}
+    }
+    a.waitT=wait
+    continue
    }
+   a.waitT=0
+   if(grazing)a.ghost=max(0,a.ghost-dt)
    a.elapsed=time+dt*pace;a.pace=pace
    register(a)
   }
@@ -455,7 +480,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
   for(let a of items){
    if(!a.path&&!a.bike&&!a.bus&&!a.pushable)continue
    if(a.service)a.dormant=true
-   Object.assign(a,{virtual:false,elapsed:0,pace:1,parked:false,speed:0,stride:0,slope:0,roll:0,sway:0,vx:0,vz:0,side:0,pass:0})
+   Object.assign(a,{virtual:false,elapsed:0,pace:1,parked:false,speed:0,stride:0,slope:0,roll:0,sway:0,vx:0,vz:0,side:0,pass:0,waitT:0,ghost:0})
    if(a.path)follow(a,0)
    else Object.assign(a,{x:a.x0,z:a.z0,y:a.y0,angle:a.a0})
    pose(a,a.x,a.z,a.angle);register(a)

@@ -373,6 +373,20 @@ api.obstacleAt=(x,z,heading=0)=>{
  const hit=sim.obstacle(box,null,false,0)
  return hit?{kind:hit.kind||'wall',section:!!hit.section,gone:!!hit.gone,x:hit.x,z:hit.z}:null
 }
+api.trafficDebug=()=>{
+ const out=[]
+ for(const a of dynamic){
+  if(a.dormant||a.gone||!a.path)continue
+  out.push({kind:a.kind,x:+a.x.toFixed(2),z:+a.z.toFixed(2),angle:+a.angle.toFixed(3),walker:!!a.walker,bus:!!a.bus,pace:a.pace??1,virtual:!!a.virtual,ghost:a.ghost||0,waitT:+(a.waitT||0).toFixed(2)})
+ }
+ return out
+}
+api.debugStepTraffic=(dt,n=1)=>{
+ const p=player.position,ghosting=combat.active&&combat.type==='tank'
+ for(let i=0;i<n;i++)sim.traffic(dt,p,ghosting)
+ dirty=true
+ return true
+}
 api.nearbyItems=(x,z,r=60,limit=200)=>{
  const out=[]
  for(const a of items){
@@ -441,7 +455,7 @@ function restart(){
 function simulate(dt){
  const p=player.position
  clock+=dt
- sim.traffic(dt,p)
+ sim.traffic(dt,p,combat.active&&combat.type==='tank')
  if(!studio.active)hunt.update(dt,choice===1&&!over&&!combat.active,clock)
  if(choice===2&&!over&&!combat.active){
   radius+=(radii[level]-radius)*(1-Math.exp(-dt*3.2))

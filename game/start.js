@@ -5247,7 +5247,7 @@ function groupBounds(g,v,index){
  return bounds
 }
 function hitsMesh(a,b){
- const mesh=b.mesh,g=mesh.geometry,box=g.boundingBox,dx=a.x-mesh.position.x,dz=a.z-mesh.position.z
+ const mesh=b.mesh,g=mesh.userData&&mesh.userData.physicsGeometry?mesh.userData.physicsGeometry:mesh.geometry,box=g.boundingBox,dx=a.x-mesh.position.x,dz=a.z-mesh.position.z
  const low=a.y-mesh.position.y+.225,hi=low+(a.bus?2.15:a.cat?.47*a.catSize:a.pushable?.38:1.45)
  if(hi<box.min.y||low>box.max.y||dx<box.min.x-a.ext||dx>box.max.x+a.ext||dz<box.min.z-a.ext||dz>box.max.z+a.ext)return false
  const v=g.attributes.position.array,index=g.index.array
@@ -5327,7 +5327,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
   return false
  }
  let visit=0
- function obstacle(a,ignore=null,traffic=false,pad=0){
+ function obstacle(a,ignore=null,traffic=false,pad=0,filter=null){
   visit++
   const reach=a.ext+4+pad
   if(!traffic&&border(a))return a
@@ -5337,6 +5337,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
     for(const b of grid.get(k)||empty){
      if(a===b||b===ignore||!visible(b)||b.fall)continue
      if(traffic&&!(b.path||b.bike||b.bus||b.pushable))continue
+     if(filter&&!filter(b))continue
      if(collide(a,b,pad))return b
     }
     if(!traffic)for(const b of walls.get(k)||empty){
@@ -5515,7 +5516,12 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
    return bus
   }
  }
- function traffic(dt,p){
+ // Pedestrians share walkways: they sidestep and keep walking past other
+ // pedestrians and moving vehicles instead of deadlocking head-on.
+ const skipTraffic=()=>false
+ const walkerSoft=b=>!b.walker&&!b.path
+ const crowdNear=b=>b.walker||!!b.path
+ function traffic(dt,p,noPlayer=false){
   if(stream)refresh(p,dt)
   if(!dt)return
   for(const a of rocking){
@@ -5525,22 +5531,30 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
    }
    a.sway=a.kick*sin(a.rockTime*18)*Math.exp(-a.rockTime*4.6)
   }
-  const player=mode!==2&&!riding?person(p.x,p.y,p.z):null
+  const player=mode!==2&&!riding&&!noPlayer?person(p.x,p.y,p.z):null
   for(const a of dynamic){
    if(a.gone||a.fall||a.parked)continue
    if(a.virtual){a.elapsed=(a.elapsed||0)+dt;continue}
    const time=a.elapsed||0,x=a.x,z=a.z,y=a.y,angle=a.angle,slope=a.slope,stride=a.stride
    const near=a.walker?.85:.6
    let pace=min(1,(a.pace??1)+dt*.85)
+   const ghost=(a.ghost||0)>0
+   const soft=a.walker?walkerSoft:null
    // Advance a short distance to check the occupied space ahead. Never catch up after a stop.
    follow(a,time+dt*pace+near/a.rate);pose(a,a.x,a.z,a.angle)
-   const stop=player&&collide(a,player,.14)||obstacle(a,null,true,.045)
-   const pass=a.walker&&stop?.walker
-   if(stop&&!pass)pace=max(0,pace-dt*4.4)
+   const playerHit=!!(player&&collide(a,player,.14))
+   const stop=playerHit||obstacle(a,null,true,.045,ghost?skipTraffic:soft)
+   let wait=a.waitT||0
+   if(stop&&!ghost)pace=max(0,pace-dt*4.4)
+   if(stop&&!playerHit&&!ghost){
+    // After waiting too long at a crossing, creep past briefly so traffic never freezes forever.
+    wait+=dt
+    if(wait>2.8){wait=0;a.ghost=1.8;pace=max(pace,.32)}
+   }
+   if(a.walker)a.pass=!ghost&&obstacle(a,null,true,.38,crowdNear)?1.45:max(0,(a.pass||0)-dt)
    follow(a,time+dt*pace);pose(a,a.x,a.z,a.angle)
    if(a.walker){
     // Meet other students on the right, keeping the full body on dry ground.
-    a.pass=pass?1.45:max(0,(a.pass||0)-dt)
     const side=a.side||0,target=a.pass?.78:0
     const delta=side+min(dt*.96,max(-dt*.8,target-side))
     if(delta||side){
@@ -5549,14 +5563,25 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
       a.x=cx-a.c*k;a.z=cz+a.s*k
       // The baked lane gives the centre height. A small lateral offset does
       // not warrant a terrain raycast for every distant pedestrian.
-      if(isLake(a.x,a.z,a.y)||obstacle(a))continue
+      if(isLake(a.x,a.z,a.y)||obstacle(a,null,false,0,walkerSoft))continue
       a.side=k;break
      }
     }
    }
-   if((player&&collide(a,player,.055))||obstacle(a,null,true,.012)){
-    pose(a,x,z,angle);Object.assign(a,{y,angle,slope,stride,pace:0});continue
+   const grazing=(a.ghost||0)>0
+   const finalPlayer=player&&collide(a,player,.055)
+   if(finalPlayer||obstacle(a,null,true,.012,grazing?skipTraffic:soft)){
+    pose(a,x,z,angle);Object.assign(a,{y,angle,slope,stride,pace:0})
+    if(!finalPlayer&&!grazing){
+     // Thin static obstacles can sit between current pos and the look-ahead sample.
+     wait+=dt
+     if(wait>1.6){wait=0;a.ghost=1.8;a.pace=Math.max(.22,pace)}
+    }
+    a.waitT=wait
+    continue
    }
+   a.waitT=0
+   if(grazing)a.ghost=max(0,a.ghost-dt)
    a.elapsed=time+dt*pace;a.pace=pace
    register(a)
   }
@@ -5575,7 +5600,7 @@ function physics({items,dynamic,tiles,inside,height,follow:along,isLake=()=>fals
   for(let a of items){
    if(!a.path&&!a.bike&&!a.bus&&!a.pushable)continue
    if(a.service)a.dormant=true
-   Object.assign(a,{virtual:false,elapsed:0,pace:1,parked:false,speed:0,stride:0,slope:0,roll:0,sway:0,vx:0,vz:0,side:0,pass:0})
+   Object.assign(a,{virtual:false,elapsed:0,pace:1,parked:false,speed:0,stride:0,slope:0,roll:0,sway:0,vx:0,vz:0,side:0,pass:0,waitT:0,ghost:0})
    if(a.path)follow(a,0)
    else Object.assign(a,{x:a.x0,z:a.z0,y:a.y0,angle:a.a0})
    pose(a,a.x,a.z,a.angle);register(a)
@@ -32307,8 +32332,15 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!baseGeoIdx)return false
   const origIndexCopy=new baseGeoIdx.constructor(baseGeoIdx)
   const origPosCopy=new Float32Array(baseMesh.geometry.attributes.position.array)
+  // Physics uses its own geometry so collision rebuilds (broken chunks) never
+  // touch the renderable base mesh's color/uv/normal/pane attributes.
+  const physGeo=new T.BufferGeometry()
+  physGeo.setAttribute('position',new T.BufferAttribute(new Float32Array(origPosCopy),3))
+  physGeo.setIndex(new T.BufferAttribute(new origIndexCopy.constructor(origIndexCopy),1))
+  physGeo.computeBoundingBox()
+  baseMesh.userData.physicsGeometry=physGeo
   const group={
-   id:'fg-'+(++groupSeq),label,zoneId:zone.id||0,zone,baseA,baseMesh,material,
+   id:'fg-'+(++groupSeq),label,zoneId:zone.id||0,zone,baseA,baseMesh,material,physGeo,
    chunks:[],boxes:[],graph:null,groundY:Infinity,pendingFalls:0,
    physicsDirty:false,supportDirty:false,externalHidden:false,allGone:false,
    origIndexCopy,origPosCopy,btX:null,btZ:null,btY:null,triCellKey:null,centerX:baseA.x,centerZ:baseA.z,
@@ -32540,7 +32572,7 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
  // Rebuild baseMesh.geometry index removing triangles belonging to destroyed chunks,
  // which directly opens physical holes (physics.js hitsMesh reads geometry.index).
  function rebuildGroupPhysics(group){
-  const g=group.baseMesh.geometry,origIdx=group.origIndexCopy
+  const g=group.physGeo||group.baseMesh.geometry,origIdx=group.origIndexCopy
   if(!origIdx)return
   // Alive & not currently tumbling chunks form the exact collision solid (world AABB boxes
   // converted to baseMesh local space, 12 triangles per box). Removing all dead blocks from
@@ -33070,8 +33102,10 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!sim||typeof sim.obstacle!=='function')return true
   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
   if(!hit)return true
+  if(hit.walker||hit.bike||hit.path)return true
   if(hit.kind==='Bush'&&!hit.gone)return true
-  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi')&&!hit.gone)return true
+  if(hit.prop&&!hit.gone)return true
+  if(!hit.mesh&&!hit.service&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone)return true
   return false
  }
 
@@ -33083,6 +33117,8 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!sim||typeof sim.obstacle!=='function')return true
   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
   if(!hit)return true
+  // Pedestrians and pedal bikes never stall a tank.
+  if(hit.walker||hit.bike)return true
   // Bush hedges do not stop a tank; they get crushed instead.
   if(hit.kind==='Bush'&&!hit.gone){
    const rec=targetRecords.get(hit)
@@ -33095,10 +33131,18 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    if(rec){remember(hit);blast(new V(hit.x,hit.y+.6,hit.z),.8,'crush',forwardVector());finishDestroy(rec,true);onDirty?.()}
    return true
   }
-  // Parked cars get run over and explode under the tracks.
-  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi')&&!hit.gone){
+  // Cars, taxis and buses (parked or moving) get run over and explode under the tracks.
+  if(!hit.mesh&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone){
+   const bus=hit.kind==='Bus',pos=new V(hit.x,hit.y+(bus?1.6:1),hit.z)
    const rec=targetRecords.get(hit)
-   if(rec){remember(hit);blast(new V(hit.x,hit.y+1,hit.z),1.2,'vehicle',forwardVector(),'veh-'+rec.id);finishDestroy(rec,true);onDirty?.()}
+   if(rec){
+    remember(hit);blast(pos,bus?1.45:1.2,'vehicle',forwardVector(),'veh-'+rec.id);finishDestroy(rec,true);onDirty?.()
+   }else if(hit.path){
+    // Moving traffic never enters targetRecords: blast it out on the spot.
+    hit.gone=true;hit.fall=false;hit.pace=0
+    blast(pos,bus?1.45:1.2,'vehicle',forwardVector())
+    onDirty?.()
+   }else return false
    return true
   }
   return false
@@ -33108,7 +33152,14 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
   if(!inside(x,z))return false
   const gy=height(x,z)
   if(!(gy>-60)||isLake(x,z,gy))return false
-  if(sim&&typeof sim.obstacle==='function'&&sim.obstacle(tankProxy(x,gy,z,heading),null,false,0))return false
+  if(sim&&typeof sim.obstacle==='function'){
+   const hit=sim.obstacle(tankProxy(x,gy,z,heading),null,false,0)
+   if(hit){
+    if(hit.walker||hit.bike||hit.path||hit.prop||hit.kind==='Bush')return true
+    if(!hit.mesh&&!hit.service&&(hit.kind==='Car'||hit.kind==='Taxi'||hit.kind==='Bus')&&!hit.gone)return true
+    return false
+   }
+  }
   return true
  }
  function clearTankSpot(x,z,heading){
@@ -33790,7 +33841,10 @@ if(emitBlast)blast(point,blastPower??(strong?.8:.5),blastKind||(strong?'wallHit'
    id:g.id,label:g.label,zoneId:g.zoneId,groundY:g.groundY,usingSample:g.usingSample,
    baseX:g.baseA.x,baseY:g.baseA.y,baseZ:g.baseA.z,baseGone:!!g.baseA.gone,
    total:g.chunks.length,origTris:g.origIndexCopy.length/3,removedTris:g.removedTris,
-   colliderTris:g.baseMesh.geometry.index?g.baseMesh.geometry.index.count/3:0,
+   colliderTris:g.physGeo&&g.physGeo.index?g.physGeo.index.count/3:0,
+   baseRenderPosVerts:g.baseMesh.geometry.attributes.position?g.baseMesh.geometry.attributes.position.count:0,
+   baseRenderColorVerts:g.baseMesh.geometry.attributes.color?g.baseMesh.geometry.attributes.color.count:0,
+   baseRenderUvVerts:g.baseMesh.geometry.attributes.uv?g.baseMesh.geometry.attributes.uv.count:0,
    mergedVisible:!!(g.mergedMesh&&g.mergedMesh.visible),
    mergedNonZeroTris:(()=>{const a=g.mergedIndex;if(!a)return 0;let c=0;for(let i=0;i<a.length;i+=3){if(a[i]!==a[i+1]||a[i]!==a[i+2])c++}return c})(),
    groupIndex:slicedParts.indexOf(g),
@@ -34529,6 +34583,20 @@ api.obstacleAt=(x,z,heading=0)=>{
  const hit=sim.obstacle(box,null,false,0)
  return hit?{kind:hit.kind||'wall',section:!!hit.section,gone:!!hit.gone,x:hit.x,z:hit.z}:null
 }
+api.trafficDebug=()=>{
+ const out=[]
+ for(const a of dynamic){
+  if(a.dormant||a.gone||!a.path)continue
+  out.push({kind:a.kind,x:+a.x.toFixed(2),z:+a.z.toFixed(2),angle:+a.angle.toFixed(3),walker:!!a.walker,bus:!!a.bus,pace:a.pace??1,virtual:!!a.virtual,ghost:a.ghost||0,waitT:+(a.waitT||0).toFixed(2)})
+ }
+ return out
+}
+api.debugStepTraffic=(dt,n=1)=>{
+ const p=player.position,ghosting=combat.active&&combat.type==='tank'
+ for(let i=0;i<n;i++)sim.traffic(dt,p,ghosting)
+ dirty=true
+ return true
+}
 api.nearbyItems=(x,z,r=60,limit=200)=>{
  const out=[]
  for(const a of items){
@@ -34597,7 +34665,7 @@ function restart(){
 function simulate(dt){
  const p=player.position
  clock+=dt
- sim.traffic(dt,p)
+ sim.traffic(dt,p,combat.active&&combat.type==='tank')
  if(!studio.active)hunt.update(dt,choice===1&&!over&&!combat.active,clock)
  if(choice===2&&!over&&!combat.active){
   radius+=(radii[level]-radius)*(1-Math.exp(-dt*3.2))

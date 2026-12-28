@@ -328,6 +328,7 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
       const z = (Yushi.combatZones || []).find(z => z.id === 74);
       return {
         groups: fg.map(g => ({id: g.id, zoneId: g.zoneId, total: g.total, origTris: g.origTris, usingSample: g.usingSample, mergedTris: g.mergedNonZeroTris, mergedVisible: g.mergedVisible})),
+        renderSig: fg.map(g => [g.baseRenderPosVerts, g.baseRenderColorVerts, g.baseRenderUvVerts]),
         snap: fg.map(g => g.chunks.map(c => ({id: c.id, pos: c.meshPos, sc: c.meshScale}))),
         maxChunkLocalSy: +maxSy.toFixed(3),
         overlapPairs, maxOverlapVol: +maxOverlapVol.toFixed(3),
@@ -340,6 +341,9 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
     assert sum(g["total"] for g in init["groups"] if g["zoneId"] == 74) >= 300, f"[{tag}] 校门切片块数过少: {init['groups']}"
     assert init["maxChunkLocalSy"] <= 3.2, f"[{tag}] 出现跨层高长条块: maxSy={init['maxChunkLocalSy']}"
     assert init["overlapPairs"] == 0, f"[{tag}] 子块 AABB 存在重叠体积: pairs={init['overlapPairs']} maxVol={init['maxOverlapVol']}"
+    assert all(p == c and c > 0 for p, c, _ in init["renderSig"]), (
+        f"[{tag}] 切片建筑粗模渲染顶点属性异常(pos/color不匹配): {init['renderSig']}"
+    )
 
     # 2. 不开火空转 180 tick 绝不自塌
     step_idle(page, 180)
@@ -498,6 +502,12 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
         force_frame(page)
         page.screenshot(path=str(out_dir / f"{tag}_fine_pillar_collapse.png"))
         page.evaluate("() => { window.__combatFreezeFrame = false; }")
+
+    # 4b. 破坏+塌落之后粗模渲染属性（position/color/uv 顶点数）必须保持完好，不得被物理碰撞体改写（贴图丢失回归）
+    mid_sig = page.evaluate("() => Yushi.combat.fineGroupsDetail().map(g => [g.baseRenderPosVerts, g.baseRenderColorVerts, g.baseRenderUvVerts])")
+    assert all(p == c and c > 0 for p, c, _ in mid_sig) and mid_sig == init["renderSig"], (
+        f"[{tag}] 破坏过程中粗模渲染属性被改写（会导致贴图丢失）: mid={mid_sig} init={init['renderSig']}"
+    )
 
     # 5. 打穿底层墙形成可通行物理破洞，未打处仍然阻挡
     hole_test = page.evaluate("""() => {
@@ -790,6 +800,95 @@ def verify_fine_destruction(page, full=True, out_dir=None, tag="fine"):
     )
     assert not page.errors, f"[{tag}] 精细破坏测试期间出现 console.error / pageerror:\n" + "\n".join(page.errors[:20])
     print(f"[通过] [{tag}] 精细切片破坏（校门+清源楼）、墙面接触特效、打柱塌落、物理破洞、X 精确复原、战机准星/俯冲落点一致（{time.time() - t0:.1f}s）", flush=True)
+
+def verify_traffic_and_crush(page, tag="desktop"):
+    """交通防卡死 + 坦克碾压移动车辆不卡住 回归断言。执行完毕复位战斗状态。"""
+    t0 = time.time()
+    if page.evaluate("() => !Yushi.combat.active || Yushi.combat.type !== 'tank'"):
+        page.evaluate("() => Yushi.combat.enter('tank')")
+        page.wait_for_function("() => Yushi.combat.active === true && Yushi.combat.type === 'tank'", timeout=25000)
+    start_state = page.evaluate("""() => {
+      const ins = Yushi.combat.inspect();
+      Yushi.combat.reset(false);
+      Yushi.combat.update(1/60, {});
+      return {pos: ins.vehiclePos, heading: Yushi.combat.heading};
+    }""")
+    page.evaluate("() => { Yushi.combat.reset(false); Yushi.combat.update(1/60, {}); }")
+    # 1) 交通仿真 90s：行人/车辆不得长时间原地不动（玩家站位 2.6m 内除外）
+    tr = page.evaluate("""() => {
+      const dbg0 = Yushi.combatDebug();
+      const px = dbg0.playerPos[0], pz = dbg0.playerPos[2];
+      const dt = 1/30, steps = 2700;
+      Yushi.debugStepTraffic(dt, 1);
+      let cur = Yushi.trafficDebug();
+      const last = cur.map(a => ({x: a.x, z: a.z, since: 0, slow: 0}));
+      let t = 0;
+      for (let s = 0; s < steps; s++) {
+        Yushi.debugStepTraffic(dt, 1); t += dt;
+        cur = Yushi.trafficDebug();
+        for (let i = 0; i < cur.length && i < last.length; i++) {
+          const a = cur[i], L = last[i];
+          const moved = Math.hypot(a.x - L.x, a.z - L.z);
+          if (moved > (a.walker ? 0.15 : 0.35)) { L.x = a.x; L.z = a.z; L.since = t; L.slow = 0; }
+          else if (a.pace < 0.02 && Math.hypot(a.x - px, a.z - pz) > 2.6) L.slow += dt;
+        }
+      }
+      const stuck = [];
+      for (let i = 0; i < cur.length && i < last.length; i++) {
+        const a = cur[i], L = last[i];
+        if (t - L.since > 6 && L.slow > 3) stuck.push({kind: a.kind, x: +a.x.toFixed(1), z: +a.z.toFixed(1), since: +(t - L.since).toFixed(1), ghost: a.ghost});
+      }
+      return {count: cur.length, stuck: stuck.slice(0, 10), stuckCount: stuck.length};
+    }""")
+    assert tr["count"] > 400 and tr["stuckCount"] == 0, f"[{tag}] 交通仿真出现长时间卡死实体: {tr}"
+
+    # 2) 坦克正面撞上移动车辆：车辆被碾压消失，坦克继续前进不卡住
+    crash = page.evaluate("""() => {
+      Yushi.combat.reset(false);
+      const cand = Yushi.trafficDebug().filter(a => !a.walker && !a.virtual && (a.kind === 'Car' || a.kind === 'Taxi' || a.kind === 'Bus'));
+      const tries = [];
+      for (const c of cand.slice(0, 24)) {
+        const fx = Math.sin(c.angle), fz = Math.cos(c.angle);
+        const px = c.x - fx * 10, pz = c.z - fz * 10;
+        const h = Math.atan2(c.x - px, -(c.z - pz));
+        if (Yushi.obstacleAt(px, pz, h)) { tries.push({skip: 'placedBlocked'}); continue; }
+        let blocked = null;
+        for (let d = 3; d <= 8; d += 1.5) {
+          const hit = Yushi.obstacleAt(px + Math.sin(h) * d, pz - Math.cos(h) * d, h);
+          if (hit && !(hit.kind === 'Car' || hit.kind === 'Taxi' || hit.kind === 'Bus')) { blocked = hit.kind; break; }
+        }
+        if (blocked) { tries.push({skip: 'pathBlocked:' + blocked}); continue; }
+        Yushi.combat.placeVehicle(px, pz, h);
+        Yushi.combat.setTestHeading(h);
+        Yushi.combat.update(0.0001, {});
+        const p0 = Yushi.combat.inspect().vehiclePos;
+        let goneAt = -1, movedTo = 0;
+        for (let i = 0; i < 180; i++) {
+          Yushi.combat.update(1/60, {w: true});
+          const vp = Yushi.combat.inspect().vehiclePos;
+          movedTo = Math.hypot(vp[0] - p0[0], vp[2] - p0[2]);
+          if (goneAt < 0 && !Yushi.trafficDebug().some(a => a.kind === c.kind && Math.abs(a.x - c.x) < 1.0 && Math.abs(a.z - c.z) < 1.0)) goneAt = i;
+          if (movedTo > 22) break;
+        }
+        tries.push({kind: c.kind, goneAt, movedTo: +movedTo.toFixed(1)});
+        if (goneAt >= 0 && movedTo > 12) return {ok: true, tries};
+      }
+      return {ok: false, tries};
+    }""")
+    assert crash["ok"], f"[{tag}] 坦克撞移动车辆后未能碾压/继续前进: {crash}"
+    # 复位到函数进入前的坦克位置/朝向，避免污染后续套件
+    rest = page.evaluate("""([x, z, h]) => {
+      Yushi.combat.reset(false);
+      Yushi.combat.placeVehicle(x, z, h);
+      Yushi.combat.setTestHeading(h);
+      Yushi.combat.update(0.0001, {});
+      return Yushi.combat.inspect().vehiclePos;
+    }""", [start_state["pos"][0], start_state["pos"][2], start_state["heading"]])
+    assert math.hypot(rest[0] - start_state["pos"][0], rest[2] - start_state["pos"][2]) < 2.0, (
+        f"[{tag}] 交通/碾压测试后坦克未复原: {rest} vs {start_state['pos']}"
+    )
+    assert not page.errors, f"[{tag}] 交通/碾压测试期间出现 console.error / pageerror:\n" + "\n".join(page.errors[:20])
+    print(f"[通过] [{tag}] 交通防卡死（90s 仿真 0 卡死）+ 坦克碾压移动车辆继续前进（{time.time() - t0:.1f}s）", flush=True)
 
 def run_desktop(browser, base_url, out_dir):
     print("\n========== 套件 1：桌面 HTTP 全套硬断言 ==========", flush=True)
@@ -1090,6 +1189,7 @@ def run_desktop(browser, base_url, out_dir):
     print("[通过] X 恢复场景：实例矩阵/网格位置缩放精确还原，战斗计数清零", flush=True)
 
     verify_fine_destruction(page, full=True, out_dir=out_dir, tag="desktop")
+    verify_traffic_and_crush(page, tag="desktop")
 
     # 8. 飞机：N 切换（位置跟随而非 (0,0)）、E 下降、Q 上升、W 前进、俯仰有界、导弹制导命中
     tpos_before_plane = ins_rest["vehiclePos"]
